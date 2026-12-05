@@ -1,0 +1,287 @@
+{
+  "entities": {
+    "ProviderConfig": {
+      "title": "ProviderConfig",
+      "description": "AI provider metadata without client secrets (keys are stored in Android Keystore).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "providerType": { "type": "string", "enum": ["GEMINI", "OPENAI", "ANTHROPIC", "META_LLAMA", "COSMIC_CLOUD", "CUSTOM"] },
+        "displayName": { "type": "string" },
+        "selectedModel": { "type": "string" },
+        "baseUrl": { "type": "string" },
+        "connectionStatus": { "type": "string", "enum": ["CONNECTED", "UNTESTED", "ERROR"] },
+        "tokenCount": { "type": "integer" },
+        "requestCount": { "type": "integer" },
+        "estimatedCostUsd": { "type": "number" },
+        "lastError": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "providerType", "displayName", "selectedModel", "connectionStatus", "tokenCount", "requestCount", "estimatedCostUsd", "createdAt", "updatedAt"]
+    },
+    "AgentProfile": {
+      "title": "AgentProfile",
+      "description": "Independent customizable AI agent bound to a provider configuration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "avatarKey": { "type": "string" },
+        "providerConfigId": { "type": "string" },
+        "providerType": { "type": "string" },
+        "modelId": { "type": "string" },
+        "personality": { "type": "string" },
+        "customInstructions": { "type": "string" },
+        "wakeWord": { "type": "string" },
+        "memorySummary": { "type": "string" },
+        "voiceName": { "type": "string" },
+        "voiceLanguage": { "type": "string" },
+        "voiceSpeed": { "type": "number" },
+        "voicePitch": { "type": "number" },
+        "voiceStyle": { "type": "string" },
+        "skillIds": { "type": "array" },
+        "enabledTools": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "avatarKey", "providerConfigId", "providerType", "modelId", "createdAt", "updatedAt"]
+    },
+    "ChatSession": {
+      "title": "ChatSession",
+      "description": "Conversation thread supporting normal, voice, project, and multi-agent collab modes.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "chatMode": { "type": "string", "enum": ["STANDARD", "COLLAB", "PROJECT", "VOICE"] },
+        "agentId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "thinkHarder": { "type": "boolean" },
+        "collabAgentIds": { "type": "array" },
+        "lastMessagePreview": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "chatMode", "agentId", "thinkHarder", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a chat session.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["USER", "ASSISTANT", "SYSTEM", "ORCHESTRATOR", "AGENT"] },
+        "senderName": { "type": "string" },
+        "agentId": { "type": "string" },
+        "modelId": { "type": "string" },
+        "content": { "type": "string" },
+        "reasoningSummary": { "type": "string" },
+        "attachmentLabels": { "type": "array" },
+        "artifactId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "senderName", "content", "createdAt", "updatedAt"]
+    },
+    "ProjectWorkspace": {
+      "title": "ProjectWorkspace",
+      "description": "Isolated project workspace with instructions, memory, files, tasks, and assigned agents/skills.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "customInstructions": { "type": "string" },
+        "memorySummary": { "type": "string" },
+        "knowledgeNotes": { "type": "string" },
+        "assignedAgentIds": { "type": "array" },
+        "assignedSkillIds": { "type": "array" },
+        "tasks": { "type": "array" },
+        "fileNames": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "createdAt", "updatedAt"]
+    },
+    "SkillDefinition": {
+      "title": "SkillDefinition",
+      "description": "Modular AI skill definition with instructions, workflows, and tool definitions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "instructions": { "type": "string" },
+        "workflowSteps": { "type": "string" },
+        "toolDefinitions": { "type": "string" },
+        "referenceNotes": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "builtIn": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "enabled", "builtIn", "createdAt", "updatedAt"]
+    },
+    "ArtifactItem": {
+      "title": "ArtifactItem",
+      "description": "Versioned executable or interactive artifact.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "artifactType": { "type": "string", "enum": ["HTML", "REACT", "SVG", "MARKDOWN", "CODE", "CHART", "REPORT", "IMAGE"] },
+        "language": { "type": "string" },
+        "content": { "type": "string" },
+        "versionNumber": { "type": "integer" },
+        "versionHistory": { "type": "array" },
+        "projectId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "artifactType", "content", "versionNumber", "createdAt", "updatedAt"]
+    },
+    "CosmicThemeProfile": {
+      "title": "CosmicThemeProfile",
+      "description": "Full color studio theme profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "primaryHex": { "type": "integer" },
+        "secondaryHex": { "type": "integer" },
+        "tertiaryHex": { "type": "integer" },
+        "quaternaryHex": { "type": "integer" },
+        "backgroundHex": { "type": "integer" },
+        "surfaceHex": { "type": "integer" },
+        "cardHex": { "type": "integer" },
+        "textHex": { "type": "integer" },
+        "iconHex": { "type": "integer" },
+        "borderHex": { "type": "integer" },
+        "accentHex": { "type": "integer" },
+        "darkMode": { "type": "boolean" },
+        "builtIn": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "primaryHex", "secondaryHex", "backgroundHex", "surfaceHex", "textHex", "darkMode", "builtIn", "createdAt", "updatedAt"]
+    },
+    "DashboardPage": {
+      "title": "DashboardPage",
+      "description": "Customizable home dashboard page layout and widgets.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "pageName": { "type": "string" },
+        "widgetsJson": { "type": "string" },
+        "pageOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "pageName", "widgetsJson", "pageOrder", "createdAt", "updatedAt"]
+    },
+    "BrowserBookmark": {
+      "title": "BrowserBookmark",
+      "description": "Saved browser bookmark or quick site shortcut.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "url": { "type": "string" },
+        "category": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "url", "createdAt", "updatedAt"]
+    },
+    "ConnectorState": {
+      "title": "ConnectorState",
+      "description": "External service connector permissions and status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "serviceKey": { "type": "string" },
+        "displayName": { "type": "string" },
+        "connected": { "type": "boolean" },
+        "permissionsSummary": { "type": "string" },
+        "lastStatus": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "serviceKey", "displayName", "connected", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Active global theme, animation studio, gallery wallpapers, and icon settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "activeThemeId": { "type": "string" },
+        "activeAgentId": { "type": "string" },
+        "animationPreset": { "type": "string" },
+        "animationSpeed": { "type": "number" },
+        "animationIntensity": { "type": "number" },
+        "customAnimationUri": { "type": "string" },
+        "appBackgroundUri": { "type": "string" },
+        "chatBackgroundUri": { "type": "string" },
+        "homeWallpaperUri": { "type": "string" },
+        "browserBackgroundUri": { "type": "string" },
+        "launcherIconStyle": { "type": "string" },
+        "onboardingDone": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "activeThemeId", "animationPreset", "onboardingDone", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/providers/{providerId}": {
+      "schema": "ProviderConfig",
+      "description": "User's configured AI provider metadata"
+    },
+    "/users/{userId}/agents/{agentId}": {
+      "schema": "AgentProfile",
+      "description": "User's customizable AI agents"
+    },
+    "/users/{userId}/chats/{chatId}": {
+      "schema": "ChatSession",
+      "description": "User's conversation sessions"
+    },
+    "/users/{userId}/chats/{chatId}/messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Messages belonging to a chat session"
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": "ProjectWorkspace",
+      "description": "User's project workspaces"
+    },
+    "/users/{userId}/skills/{skillId}": {
+      "schema": "SkillDefinition",
+      "description": "User's AI skills"
+    },
+    "/users/{userId}/artifacts/{artifactId}": {
+      "schema": "ArtifactItem",
+      "description": "User's saved interactive artifacts"
+    },
+    "/users/{userId}/themes/{themeId}": {
+      "schema": "CosmicThemeProfile",
+      "description": "User's custom and preset theme profiles"
+    },
+    "/users/{userId}/dashboards/{dashboardId}": {
+      "schema": "DashboardPage",
+      "description": "User's customizable home dashboard pages"
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": "BrowserBookmark",
+      "description": "User's browser bookmarks"
+    },
+    "/users/{userId}/connectors/{connectorId}": {
+      "schema": "ConnectorState",
+      "description": "User's external service connectors"
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": "UserPreferences",
+      "description": "User's active customization and animation preferences"
+    }
+  }
+}

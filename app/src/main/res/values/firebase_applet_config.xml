@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-cosmicai-b468e7a2-0aa2-4516-bfce-f72f3de3ec06</string>
+    <string name="recaptcha_site_key" translatable="false">6LeCBEAuAAAAADeBXSFi5oaGS8r3XZ7cul7tPPs1</string>
+</resources>
