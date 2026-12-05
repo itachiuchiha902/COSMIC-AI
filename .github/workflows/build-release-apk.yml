@@ -15,16 +15,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Restore registered debug keystore
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+          fi
+          if [ ! -s debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
       - name: Set up Gradle
@@ -33,7 +42,7 @@ jobs:
       - name: Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk cosmic-ai-debug.apk
 
       - name: Upload APK as Workflow Artifact
@@ -46,7 +55,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.0.${{ github.run_number }}"
-          gh release create "$TAG" cosmic-ai-debug.apk \
+          TAG="v1.0.${{ github.run_number }}-${{ github.run_attempt }}"
+          if ! gh release create "$TAG" cosmic-ai-debug.apk \
             --title "Cosmic AI $TAG" \
-            --notes "Automated Cosmic AI Android APK build (run #${{ github.run_number }})."
+            --notes "Automated Cosmic AI Android APK build (run #${{ github.run_number }})."; then
+            echo "::error::Release publish failed. Enable Read and write permissions in GitHub: Settings -> Actions -> General -> Workflow permissions. Meanwhile, download cosmic-ai-apk from the Artifacts section of this Actions run!"
+            exit 1
+          fi
