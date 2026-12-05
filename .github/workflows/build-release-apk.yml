@@ -21,11 +21,8 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Accept Android SDK licenses
-        run: |
-          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-          fi
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Restore registered debug keystore
         run: |
@@ -52,13 +49,9 @@ jobs:
           path: cosmic-ai-debug.apk
 
       - name: Publish APK to GitHub Releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="v1.0.${{ github.run_number }}-${{ github.run_attempt }}"
-          if ! gh release create "$TAG" cosmic-ai-debug.apk \
-            --title "Cosmic AI $TAG" \
-            --notes "Automated Cosmic AI Android APK build (run #${{ github.run_number }})."; then
-            echo "::error::Release publish failed. Enable Read and write permissions in GitHub: Settings -> Actions -> General -> Workflow permissions. Meanwhile, download cosmic-ai-apk from the Artifacts section of this Actions run!"
-            exit 1
-          fi
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}-${{ github.run_attempt }}
+          name: Cosmic AI v1.0.${{ github.run_number }}
+          files: cosmic-ai-debug.apk
+          fail_on_unmatched_files: true
