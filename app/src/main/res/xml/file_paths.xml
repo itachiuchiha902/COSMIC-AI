@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <files-path name="generated_files" path="generated/" />
+    <files-path name="cosmic_files" path="cosmic_files/" />
+    <files-path name="cosmic_exports" path="exports/" />
     <cache-path name="shared_cache" path="." />
 </paths>

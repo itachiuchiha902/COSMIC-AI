@@ -1,8 +1,5 @@
 <resources>
-    <string name="app_name">Cosmic AI</string>
-    <string name="accessibility_service_label">Cosmic AI Screen Assistant</string>
-    <string name="accessibility_service_description">Allows Cosmic AI to understand on-screen UI elements and execute user-authorized taps, scrolls, and typing actions with emergency stop control.</string>
-    <string name="nav_chat">Chat</string>
-    <string name="nav_home">Home</string>
-    <string name="nav_settings">Settings</string>
+    <string name="app_name">COSMIC AI</string>
+    <string name="accessibility_service_description">Optional device task assistant for COSMIC AI to inspect screen controls, tap targets, and scroll pages when executing user tasks.</string>
+    <string name="error_message_invalid_email">Please enter a valid API endpoint or key.</string>
 </resources>

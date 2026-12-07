@@ -1,40 +1,37 @@
 package com.example.ui
 
 import android.app.Application
-import android.content.ContentValues
 import android.content.Context
-import android.graphics.Bitmap
+import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
-import android.util.Log
+import android.provider.OpenableColumns
+import android.util.Base64
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.R
 import com.example.ai.AiProviderClient
-import com.example.ai.CollabProgress
-import com.example.ai.ImageGenSpec
-import com.example.ai.MultiAgentOrchestrator
-import com.example.ai.SkillEngine
-import com.example.data.firebase.CosmicRepository
+import com.example.ai.OfflineAssistantEngine
+import com.example.ai.StreamChunk
+import com.example.data.local.LocalCosmicRepository
 import com.example.data.model.AgentProfile
-import com.example.data.model.AiActivityState
-import com.example.data.model.ArtifactItem
-import com.example.data.model.ArtifactType
-import com.example.data.model.BrowserBookmark
+import com.example.data.model.AnimationPreset
+import com.example.data.model.AutomationRoutine
 import com.example.data.model.BuiltInCatalog
 import com.example.data.model.ChatMessage
-import com.example.data.model.ChatMode
 import com.example.data.model.ChatSession
+import com.example.data.model.CollabMessage
+import com.example.data.model.CollabSession
 import com.example.data.model.ConnectionStatus
-import com.example.data.model.ConnectorState
-import com.example.data.model.CosmicThemeProfile
-import com.example.data.model.DashboardPage
-import com.example.data.model.DashboardWidgetItem
+import com.example.data.model.DatabaseConfig
+import com.example.data.model.DatabaseType
+import com.example.data.model.GeneratedFileRecord
+import com.example.data.model.HomeWidgetConfig
+import com.example.data.model.HomeWidgetKind
+import com.example.data.model.InbuiltWidgetType
 import com.example.data.model.MessageRole
 import com.example.data.model.PendingAttachment
 import com.example.data.model.ProjectWorkspace
@@ -42,217 +39,208 @@ import com.example.data.model.ProviderConfig
 import com.example.data.model.ProviderType
 import com.example.data.model.SkillDefinition
 import com.example.data.model.UserPreferences
+import com.example.data.model.VoiceListeningMode
+import com.example.data.model.WorkspaceDrawerDest
+import com.example.data.remote.DatabaseStorageClient
 import com.example.data.security.SecureKeyVault
 import com.example.files.DocumentEngine
 import com.example.files.ExportFileFormat
-import com.example.files.GeneratedFileRecord
-import com.example.services.LauncherIconManager
+import com.example.services.AccessibilityBridge
+import com.example.services.AutonomousDeviceAgent
+import com.example.services.CallAssistantManager
+import com.example.services.CallAssistantState
+import com.example.services.CapturedNotification
+import com.example.services.CosmicAppRuntime
+import com.example.services.CosmicOverlayService
+import com.example.services.CosmicVoiceForegroundService
+import com.example.services.DeviceTaskExecutor
+import com.example.services.FloatingWindowKind
+import com.example.services.FloatingWindowPin
+import com.example.services.HomeWidgetRuntime
+import com.example.services.InstalledLauncherApp
+import com.example.services.NotificationReaderBridge
 import com.example.services.OverlayStateBridge
-import com.example.ui.theme.CosmicDefaultTokens
+import com.example.services.RoutineEvaluator
+import com.example.services.ScreenSnapshot
+import com.example.services.SensitiveActionGuard
+import com.example.services.SensitiveConfirmRequest
 import com.example.ui.theme.CosmicThemeTokens
 import com.example.voice.CosmicVoiceEngine
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.coroutines.withContext
 
-sealed interface StreamState<out T> {
-  data object Loading : StreamState<Nothing>
-  data class Success<T>(val data: T) : StreamState<T>
-  data class Error(val message: String) : StreamState<Nothing>
-}
-
-data class GeneratedImageEntry(
-  val id: String,
-  val prompt: String,
-  val style: String,
-  val aspectRatio: String,
-  val bitmap: Bitmap,
-  val createdAtMs: Long = System.currentTimeMillis(),
-)
-
-enum class WorkspaceDrawerDest(val label: String) {
-  CHAT("Chat"),
-  COLLAB("Collab Chat"),
-  AGENTS("Agents"),
-  PROJECTS("Projects"),
-  SKILLS("Skills"),
-  ARTIFACTS("Saved Artifacts"),
-  IMAGE_GEN("Image Studio"),
-  FILES("File Studio"),
-  CONNECTORS("Connectors"),
-  KNOWLEDGE("Knowledge Base"),
-  BROWSER("Cosmic Browser"),
-}
-
+@OptIn(ExperimentalCoroutinesApi::class)
 class CosmicViewModel(
   private val appContext: Context,
-  private val repository: CosmicRepository,
+  private val repository: LocalCosmicRepository,
   private val keyVault: SecureKeyVault,
-  private val currentUserId: String,
 ) : ViewModel() {
 
-  private val aiClient = AiProviderClient(keyVault)
-  private val orchestrator = MultiAgentOrchestrator(aiClient)
-  val voiceEngine = CosmicVoiceEngine(appContext, keyVault)
+  private val aiClient: AiProviderClient = CosmicAppRuntime.getAiClient(appContext)
+  private val databaseClient = DatabaseStorageClient(keyVault)
+  private val documentEngine = DocumentEngine(appContext)
+  private val taskExecutor = DeviceTaskExecutor(appContext)
+  val voiceEngine: CosmicVoiceEngine = CosmicAppRuntime.getVoiceEngine(appContext)
 
-  private fun <T> Flow<List<T>>.toSafeListState(tagName: String): StateFlow<List<T>> =
-    catch { error ->
-      val fsError = generateSequence(error) { it.cause }
-        .filterIsInstance<FirebaseFirestoreException>()
-        .firstOrNull()
-      if (fsError == null && error is CancellationException) throw error
-      Log.w(TAG, "Stream error in $tagName", fsError ?: error)
-      _bannerError.value = (fsError ?: error).message ?: "Sync error in $tagName"
-      emit(emptyList())
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+  val preferences: StateFlow<UserPreferences> = repository.preferences
+  val providers: StateFlow<List<ProviderConfig>> = repository.providers
+  val databases: StateFlow<List<DatabaseConfig>> = repository.databases
+  val agents: StateFlow<List<AgentProfile>> = repository.agents
+  val projects: StateFlow<List<ProjectWorkspace>> = repository.projects
+  val skills: StateFlow<List<SkillDefinition>> = repository.skills
+  val sessions: StateFlow<List<ChatSession>> = repository.sessions
+  val collabSessions: StateFlow<List<CollabSession>> = repository.collabSessions
+  val homeWidgets: StateFlow<List<HomeWidgetConfig>> = repository.homeWidgets
+  val routines: StateFlow<List<AutomationRoutine>> = repository.routines
+  val notifications: StateFlow<List<CapturedNotification>> = NotificationReaderBridge.notifications
+  val pendingSafetyConfirm: StateFlow<SensitiveConfirmRequest?> = SensitiveActionGuard.pendingRequest
+  val callAssistantState: StateFlow<CallAssistantState> = CallAssistantManager.state
+  val latestScreenSnapshot: StateFlow<ScreenSnapshot?> = AccessibilityBridge.latestSnapshot
 
-  private val _bannerError = MutableStateFlow<String?>(null)
-  val bannerError = _bannerError.asStateFlow()
+  val activeThemeTokens: StateFlow<CosmicThemeTokens> = preferences.map { pref ->
+    val profile = BuiltInCatalog.themes.firstOrNull { it.id == pref.activeThemeId }
+      ?: BuiltInCatalog.themes.first()
+    CosmicThemeTokens.fromProfile(profile)
+  }.stateIn(viewModelScope, SharingStarted.Eagerly, CosmicThemeTokens.fromProfile(BuiltInCatalog.themes.first()))
 
-  private val _statusBanner = MutableStateFlow<String?>(null)
-  val statusBanner = _statusBanner.asStateFlow()
+  val currentMessages: StateFlow<List<ChatMessage>> = preferences
+    .map { it.activeSessionId }
+    .flatMapLatest { sid -> repository.observeMessages(sid) }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-  val providers: StateFlow<List<ProviderConfig>> =
-    repository.observeProviders(currentUserId).toSafeListState("providers")
+  val currentCollabMessages: StateFlow<List<CollabMessage>> = preferences
+    .map { it.activeCollabSessionId }
+    .flatMapLatest { sid -> repository.observeCollabMessages(sid) }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-  val agents: StateFlow<List<AgentProfile>> =
-    repository.observeAgents(currentUserId).toSafeListState("agents")
+  private val _activePrimaryTab = MutableStateFlow(0) // 0=Home, 1=Chat, 2=Settings
+  val activePrimaryTab: StateFlow<Int> = _activePrimaryTab.asStateFlow()
 
-  val chats: StateFlow<List<ChatSession>> =
-    repository.observeChats(currentUserId).toSafeListState("chats")
+  private val _activeDrawerDest = MutableStateFlow(WorkspaceDrawerDest.CHAT)
+  val activeDrawerDest: StateFlow<WorkspaceDrawerDest> = _activeDrawerDest.asStateFlow()
 
-  val projects: StateFlow<List<ProjectWorkspace>> =
-    repository.observeProjects(currentUserId).toSafeListState("projects")
-
-  val skills: StateFlow<List<SkillDefinition>> =
-    repository.observeSkills(currentUserId).toSafeListState("skills")
-
-  val artifacts: StateFlow<List<ArtifactItem>> =
-    repository.observeArtifacts(currentUserId).toSafeListState("artifacts")
-
-  val themes: StateFlow<List<CosmicThemeProfile>> =
-    repository.observeThemes(currentUserId).toSafeListState("themes")
-
-  val dashboards: StateFlow<List<DashboardPage>> =
-    repository.observeDashboards(currentUserId).toSafeListState("dashboards")
-
-  val bookmarks: StateFlow<List<BrowserBookmark>> =
-    repository.observeBookmarks(currentUserId).toSafeListState("bookmarks")
-
-  val connectors: StateFlow<List<ConnectorState>> =
-    repository.observeConnectors(currentUserId).toSafeListState("connectors")
-
-  val preferences: StateFlow<UserPreferences?> =
-    repository.observePreferences(currentUserId)
-      .catch { error ->
-        val fsError = generateSequence(error) { it.cause }
-          .filterIsInstance<FirebaseFirestoreException>()
-          .firstOrNull()
-        if (fsError == null && error is CancellationException) throw error
-        Log.w(TAG, "Preferences stream error", fsError ?: error)
-        emit(null)
-      }
-      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
-
-  val activeThemeTokens: StateFlow<CosmicThemeTokens> =
-    combine(themes, preferences) { themeList, pref ->
-      val targetId = pref?.activeThemeId ?: "theme_cosmic"
-      val found = themeList.firstOrNull { it.id == targetId }
-        ?: BuiltInCatalog.builtInThemes(currentUserId).firstOrNull { it.id == targetId }
-      val tokens = found?.toTokens() ?: CosmicDefaultTokens
-      OverlayStateBridge.syncThemeColors(
-        primary = tokens.primary.value.toInt(),
-        surface = tokens.surface.value.toInt(),
-        text = tokens.text.value.toInt(),
-      )
-      tokens
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), CosmicDefaultTokens)
-
-  private val _activePrimaryTab = MutableStateFlow(0) // 0=Chat, 1=Home, 2=Settings
-  val activePrimaryTab = _activePrimaryTab.asStateFlow()
-
-  private val _workspaceDest = MutableStateFlow(WorkspaceDrawerDest.CHAT)
-  val workspaceDest = _workspaceDest.asStateFlow()
-
-  private val _activeChatId = MutableStateFlow("")
-  val activeChatId = _activeChatId.asStateFlow()
-
-  private val _activeProjectId = MutableStateFlow<String?>(null)
-  val activeProjectId = _activeProjectId.asStateFlow()
-
-  private val _activeArtifactId = MutableStateFlow<String?>(null)
-  val activeArtifactId = _activeArtifactId.asStateFlow()
+  private val _streamingText = MutableStateFlow<String?>(null)
+  val streamingText: StateFlow<String?> = _streamingText.asStateFlow()
 
   private val _pendingAttachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
-  val pendingAttachments = _pendingAttachments.asStateFlow()
+  val pendingAttachments: StateFlow<List<PendingAttachment>> = _pendingAttachments.asStateFlow()
 
-  private val _streamingContent = MutableStateFlow<String?>(null)
-  val streamingContent = _streamingContent.asStateFlow()
+  private val _generatedFiles = MutableStateFlow<List<GeneratedFileRecord>>(documentEngine.listSavedFiles())
+  val generatedFiles: StateFlow<List<GeneratedFileRecord>> = _generatedFiles.asStateFlow()
 
-  private val _aiActivity = MutableStateFlow(AiActivityState.IDLE)
-  val aiActivity = _aiActivity.asStateFlow()
+  private val _pinnedFloatingWindows = MutableStateFlow(CosmicAppRuntime.getPinnedFloatingWindows(appContext))
+  val pinnedFloatingWindows: StateFlow<List<FloatingWindowPin>> = _pinnedFloatingWindows.asStateFlow()
 
-  private val _collabProgress = MutableStateFlow<CollabProgress?>(null)
-  val collabProgress = _collabProgress.asStateFlow()
+  private val _floatingAppsConnected = MutableStateFlow(CosmicAppRuntime.isFloatingAppsConnected(appContext))
+  val floatingAppsConnected: StateFlow<Boolean> = _floatingAppsConnected.asStateFlow()
 
   private val _thinkHarder = MutableStateFlow(false)
-  val thinkHarder = _thinkHarder.asStateFlow()
+  val thinkHarder: StateFlow<Boolean> = _thinkHarder.asStateFlow()
 
-  private val _generatedImages = MutableStateFlow<List<GeneratedImageEntry>>(emptyList())
-  val generatedImages = _generatedImages.asStateFlow()
+  private val _collabBusy = MutableStateFlow(false)
+  val collabBusy: StateFlow<Boolean> = _collabBusy.asStateFlow()
 
-  private val _imageGenLoading = MutableStateFlow(false)
-  val imageGenLoading = _imageGenLoading.asStateFlow()
+  private val _activeCollabSpeaker = MutableStateFlow<String?>(null)
+  val activeCollabSpeaker: StateFlow<String?> = _activeCollabSpeaker.asStateFlow()
 
-  private val _generatedFiles = MutableStateFlow<List<GeneratedFileRecord>>(emptyList())
-  val generatedFiles = _generatedFiles.asStateFlow()
+  private val _collabVoiceEnabled = MutableStateFlow(false)
+  val collabVoiceEnabled: StateFlow<Boolean> = _collabVoiceEnabled.asStateFlow()
 
-  private val _browserUrl = MutableStateFlow("https://developer.android.com")
-  val browserUrl = _browserUrl.asStateFlow()
+  private val _bannerError = MutableStateFlow<String?>(null)
+  val bannerError: StateFlow<String?> = _bannerError.asStateFlow()
 
-  private val _browserPageTitle = MutableStateFlow("Cosmic Browser")
-  val browserPageTitle = _browserPageTitle.asStateFlow()
-
-  private val _browserPageSummaryInput = MutableStateFlow("")
-  val browserPageSummaryInput = _browserPageSummaryInput.asStateFlow()
-
-  private val _browserHistory = MutableStateFlow<List<String>>(emptyList())
-  val browserHistory = _browserHistory.asStateFlow()
+  private val _statusBanner = MutableStateFlow<String?>(null)
+  val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
   private var generationJob: Job? = null
-
-  @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-  val activeMessages: StateFlow<List<ChatMessage>> =
-    _activeChatId.flatMapLatest { chatId ->
-      if (chatId.isBlank()) flowOf(emptyList())
-      else repository.observeMessages(currentUserId, chatId)
-    }.toSafeListState("messages")
+  private var collabJob: Job? = null
 
   init {
     viewModelScope.launch {
-      repository.seedInitialWorkspaceIfNeeded(currentUserId)
+      preferences.collect { pref ->
+        syncOverlayFromState(pref, activeThemeTokens.value)
+      }
+    }
+    viewModelScope.launch {
+      activeThemeTokens.collect { tokens ->
+        syncOverlayFromState(preferences.value, tokens)
+      }
+    }
+    viewModelScope.launch {
+      providers.collect {
+        syncOverlayFromState(preferences.value, activeThemeTokens.value)
+      }
+    }
+    viewModelScope.launch {
+      agents.collect {
+        syncOverlayFromState(preferences.value, activeThemeTokens.value)
+      }
+    }
+    OverlayStateBridge.onRoutineTriggered = { rtn ->
+      runRoutineNow(rtn)
+    }
+    viewModelScope.launch {
+      var lastFgPkg = ""
+      while (true) {
+        kotlinx.coroutines.delay(25_000L)
+        if (OverlayStateBridge.isRunning.value) continue
+        val nowMs = System.currentTimeMillis()
+        val batt = RoutineEvaluator.readBatteryPercent(appContext)
+        val fgPkg = AccessibilityBridge.latestSnapshot.value?.packageName.orEmpty()
+        routines.value.forEach { rtn ->
+          if (RoutineEvaluator.shouldTriggerNow(rtn, nowMs, batt, fgPkg, lastFgPkg)) {
+            runRoutineNow(rtn)
+          }
+        }
+        if (fgPkg.isNotBlank()) lastFgPkg = fgPkg
+      }
     }
   }
 
-  fun clearAlerts() {
-    _bannerError.value = null
-    _statusBanner.value = null
+  private fun syncOverlayFromState(pref: UserPreferences, tokens: CosmicThemeTokens) {
+    val active = activeAgent()
+    voiceEngine.updateActiveAgent(active)
+    val preset = AnimationPreset.safeValueOf(pref.animationPreset)
+    OverlayStateBridge.syncThemeColors(
+      primary = tokens.primary.toArgb(),
+      secondary = tokens.secondary.toArgb(),
+      tertiary = tokens.tertiary.toArgb(),
+      surface = tokens.surface.toArgb(),
+      text = tokens.text.toArgb(),
+    )
+    OverlayStateBridge.syncAnimation(
+      preset = preset,
+      speed = pref.animationSpeed,
+      intensity = pref.animationIntensity,
+      customMediaUri = pref.customMediaUri,
+    )
+    CosmicAppRuntime.saveRuntimeProviderAndStyle(
+      context = appContext,
+      provider = activeProvider(),
+      agent = active,
+      preset = preset,
+      speed = pref.animationSpeed,
+      intensity = pref.animationIntensity,
+      customMediaUri = pref.customMediaUri,
+      primaryColor = tokens.primary.toArgb(),
+      secondaryColor = tokens.secondary.toArgb(),
+      tertiaryColor = tokens.tertiary.toArgb(),
+      surfaceColor = tokens.surface.toArgb(),
+      textColor = tokens.text.toArgb(),
+    )
   }
 
   fun selectPrimaryTab(index: Int) {
@@ -260,97 +248,229 @@ class CosmicViewModel(
   }
 
   fun navigateWorkspace(dest: WorkspaceDrawerDest) {
-    _activePrimaryTab.value = 0
-    _workspaceDest.value = dest
+    _activePrimaryTab.value = 1
+    _activeDrawerDest.value = dest
+  }
+
+  fun clearBanners() {
+    _bannerError.value = null
+    _statusBanner.value = null
+  }
+
+  fun showError(message: String) {
+    _bannerError.value = message
+  }
+
+  fun showStatus(message: String) {
+    _statusBanner.value = message
+  }
+
+  fun activeAgent(): AgentProfile =
+    agents.value.firstOrNull { it.id == preferences.value.activeAgentId }
+      ?: agents.value.firstOrNull()
+      ?: BuiltInCatalog.defaultAgents.first()
+
+  fun activeProvider(): ProviderConfig {
+    val agent = activeAgent()
+    return providers.value.firstOrNull { it.id == agent.providerConfigId }
+      ?: providers.value.firstOrNull { it.active }
+      ?: providers.value.firstOrNull()
+      ?: ProviderConfig()
+  }
+
+  fun activeDatabase(): DatabaseConfig =
+    databases.value.firstOrNull { it.active }
+      ?: databases.value.firstOrNull()
+      ?: DatabaseConfig()
+
+  fun selectAgent(agentId: String) {
+    repository.updatePreferences(preferences.value.copy(activeAgentId = agentId))
+    agents.value.firstOrNull { it.id == agentId }?.let { voiceEngine.updateActiveAgent(it) }
+  }
+
+  fun switchAgentOnHome(agent: AgentProfile) {
+    repository.updatePreferences(preferences.value.copy(activeAgentId = agent.id))
+    voiceEngine.updateActiveAgent(agent)
+    val nick = agent.wakeWord.ifBlank { agent.name }
+    _statusBanner.value = "Switched to ${agent.name} (Say \"$nick\" in Always voice)"
+  }
+
+  // --- Home Screen Widgets ---
+  fun addOrUpdateHomeWidget(widget: HomeWidgetConfig, insertAtIndex: Int? = null) {
+    repository.saveHomeWidget(widget, insertAtIndex)
+    if (widget.resolvedKind() == HomeWidgetKind.INBUILT &&
+      widget.resolvedInbuiltType() == InbuiltWidgetType.WEATHER &&
+      widget.cachedWeatherSummary.isBlank()
+    ) {
+      refreshWeatherWidget(widget.id, widget.weatherCity)
+    } else if (widget.resolvedKind() == HomeWidgetKind.AGENT && widget.cachedAgentOutput.isBlank()) {
+      refreshAgentWidget(widget.id)
+    }
+    _statusBanner.value = "Added \"${widget.title}\" to Home"
+  }
+
+  fun moveHomeWidget(widgetId: String, delta: Int) {
+    repository.moveHomeWidget(widgetId, delta)
+  }
+
+  fun resizeHomeWidget(widgetId: String, widthSpan: Int, heightDp: Int) {
+    repository.resizeHomeWidget(widgetId, widthSpan, heightDp)
+  }
+
+  fun updateHomeWidgetAutoRefresh(widgetId: String, minutes: Int) {
+    val existing = homeWidgets.value.firstOrNull { it.id == widgetId } ?: return
+    repository.saveHomeWidget(existing.copy(autoRefreshMinutes = minutes.coerceAtLeast(0)))
+    _statusBanner.value = if (minutes > 0) "Auto-refresh set to every ${minutes}m" else "Auto-refresh set to Manual"
+  }
+
+  fun updateHomeWidgetNote(widgetId: String, text: String) {
+    repository.updateHomeWidgetContent(widgetId = widgetId, noteText = text)
+  }
+
+  fun removeHomeWidget(widget: HomeWidgetConfig) {
+    if (widget.resolvedKind() == HomeWidgetKind.APP_WIDGET && widget.appWidgetId > 0) {
+      HomeWidgetRuntime.deleteAppWidgetId(appContext, widget.appWidgetId)
+    }
+    repository.deleteHomeWidget(widget.id)
+    _statusBanner.value = "Removed widget ${widget.title}"
+  }
+
+  fun refreshWeatherWidget(widgetId: String, city: String) {
+    val targetCity = city.trim().ifBlank { "New Delhi" }
+    repository.updateHomeWidgetContent(
+      widgetId = widgetId,
+      weatherCity = targetCity,
+      cachedWeatherSummary = "Fetching live weather for $targetCity...",
+    )
+    viewModelScope.launch {
+      HomeWidgetRuntime.fetchLiveWeather(targetCity)
+        .onSuccess { summary ->
+          repository.updateHomeWidgetContent(
+            widgetId = widgetId,
+            weatherCity = targetCity,
+            cachedWeatherSummary = summary,
+          )
+        }
+        .onFailure { err ->
+          repository.updateHomeWidgetContent(
+            widgetId = widgetId,
+            weatherCity = targetCity,
+            cachedWeatherSummary = "Unavailable: ${err.message ?: "Check internet or city name"}",
+          )
+        }
+    }
+  }
+
+  fun refreshAgentWidget(widgetId: String) {
+    val widget = homeWidgets.value.firstOrNull { it.id == widgetId } ?: return
+    val agent = agents.value.firstOrNull { it.id == widget.agentId } ?: activeAgent()
+    val provider = providers.value.firstOrNull { it.id == agent.providerConfigId } ?: activeProvider()
+    val prompt = widget.agentPrompt.ifBlank { "Give a crisp 3-bullet daily insight update." }
+
+    repository.updateHomeWidgetContent(
+      widgetId = widgetId,
+      cachedAgentOutput = "${agent.name} is generating...",
+    )
+    viewModelScope.launch {
+      if (!OfflineAssistantEngine.isNetworkAvailable(appContext) || !hasApiKey(provider.id)) {
+        val offlineText = OfflineAssistantEngine.answerOfflineChat(prompt, agent)
+        repository.updateHomeWidgetContent(
+          widgetId = widgetId,
+          cachedAgentOutput = "$offlineText\n(Offline mode)",
+        )
+        return@launch
+      }
+      val sysPrompt = "You are ${agent.name} generating content for a compact Home Screen widget titled '${widget.title}'. ${agent.personality}\nKeep output concise, crisp, scannable, and formatted cleanly without long essays."
+      aiClient.completeOnce(
+        provider = provider,
+        systemPrompt = sysPrompt,
+        userPrompt = prompt,
+      ).onSuccess { output ->
+        repository.updateHomeWidgetContent(
+          widgetId = widgetId,
+          cachedAgentOutput = output.trim(),
+        )
+      }.onFailure {
+        val fallback = OfflineAssistantEngine.answerOfflineChat(prompt, agent)
+        repository.updateHomeWidgetContent(
+          widgetId = widgetId,
+          cachedAgentOutput = fallback,
+        )
+      }
+    }
+  }
+
+  fun selectSession(sessionId: String) {
+    repository.updatePreferences(preferences.value.copy(activeSessionId = sessionId))
+    _activePrimaryTab.value = 1
+    _activeDrawerDest.value = WorkspaceDrawerDest.CHAT
+  }
+
+  fun createNewSession(title: String = "New Cosmic Chat") {
+    val pref = preferences.value
+    val created = repository.createSession(title, pref.activeProjectId, pref.activeAgentId)
+    repository.updatePreferences(pref.copy(activeSessionId = created.id))
+    _activePrimaryTab.value = 1
+    _activeDrawerDest.value = WorkspaceDrawerDest.CHAT
+  }
+
+  fun deleteSession(sessionId: String) {
+    repository.deleteSession(sessionId)
   }
 
   fun toggleThinkHarder() {
     _thinkHarder.value = !_thinkHarder.value
   }
 
-  fun selectChat(chatId: String) {
-    _activeChatId.value = chatId
-    val chat = chats.value.firstOrNull { it.id == chatId }
-    if (chat != null) {
-      _activeProjectId.value = chat.projectId.ifBlank { null }
-      _thinkHarder.value = chat.thinkHarder
-      _workspaceDest.value = if (chat.resolvedMode() == ChatMode.COLLAB) WorkspaceDrawerDest.COLLAB else WorkspaceDrawerDest.CHAT
-      _activePrimaryTab.value = 0
+  // --- Theme & Animation Customization ---
+  fun selectTheme(themeId: String) {
+    repository.updatePreferences(preferences.value.copy(activeThemeId = themeId))
+  }
+
+  fun updateAnimationPreset(preset: AnimationPreset) {
+    repository.updatePreferences(preferences.value.copy(animationPreset = preset.name))
+  }
+
+  fun updateAnimationTuning(speed: Float, intensity: Float) {
+    repository.updatePreferences(
+      preferences.value.copy(
+        animationSpeed = speed.coerceIn(0.4f, 2.8f),
+        animationIntensity = intensity.coerceIn(0.2f, 1.5f),
+      ),
+    )
+  }
+
+  fun updateCustomMediaUri(uri: String) {
+    repository.updatePreferences(
+      preferences.value.copy(
+        customMediaUri = uri,
+        animationPreset = AnimationPreset.CUSTOM_MEDIA.name,
+      ),
+    )
+  }
+
+  fun updateChatBackgroundUri(uri: String) {
+    repository.updatePreferences(preferences.value.copy(chatBackgroundUri = uri))
+  }
+
+  fun updateFontScale(scale: Float) {
+    repository.updatePreferences(preferences.value.copy(fontScale = scale.coerceIn(0.85f, 1.3f)))
+  }
+
+  fun toggleDynamicSystemColor(enabled: Boolean) {
+    repository.updatePreferences(preferences.value.copy(useDynamicSystemColor = enabled))
+  }
+
+  fun setFloatingBallEnabled(enabled: Boolean) {
+    repository.updatePreferences(preferences.value.copy(floatingBallEnabled = enabled))
+    if (enabled) {
+      CosmicOverlayService.start(appContext)
+    } else {
+      CosmicOverlayService.stop(appContext)
     }
   }
 
-  fun startNewChat(mode: ChatMode = ChatMode.STANDARD, projectId: String = "") {
-    val activeAgentId = preferences.value?.activeAgentId?.ifBlank { "agent_jarvis" } ?: "agent_jarvis"
-    viewModelScope.launch {
-      val res = repository.createOrUpdateChat(
-        ChatSession(
-          userId = currentUserId,
-          title = when (mode) {
-            ChatMode.COLLAB -> "4-Agent Collab"
-            ChatMode.PROJECT -> "Project Session"
-            ChatMode.VOICE -> "Voice Session"
-            ChatMode.STANDARD -> "New Chat"
-          },
-          chatMode = mode.name,
-          agentId = activeAgentId,
-          projectId = projectId,
-          thinkHarder = _thinkHarder.value,
-          collabAgentIds = agents.value.take(4).map { it.id },
-        ),
-      )
-      res.onSuccess { newId ->
-        _activeChatId.value = newId
-        _activeProjectId.value = projectId.ifBlank { null }
-        _workspaceDest.value = if (mode == ChatMode.COLLAB) WorkspaceDrawerDest.COLLAB else WorkspaceDrawerDest.CHAT
-        _activePrimaryTab.value = 0
-      }.onFailure { err ->
-        _bannerError.value = err.message ?: "Failed to create chat"
-      }
-    }
-  }
-
-  fun deleteChat(chatId: String) {
-    viewModelScope.launch {
-      repository.deleteChat(chatId)
-      if (_activeChatId.value == chatId) _activeChatId.value = ""
-    }
-  }
-
-  fun selectAgent(agentId: String) {
-    val pref = preferences.value ?: UserPreferences(userId = currentUserId)
-    viewModelScope.launch {
-      repository.updatePreferences(pref.copy(activeAgentId = agentId))
-    }
-  }
-
-  fun activeAgent(): AgentProfile {
-    val prefId = preferences.value?.activeAgentId.orEmpty()
-    return agents.value.firstOrNull { it.id == prefId }
-      ?: agents.value.firstOrNull()
-      ?: BuiltInCatalog.defaultAgents(currentUserId, "prov_cosmic_cloud").first()
-  }
-
-  fun providerForAgent(agent: AgentProfile): ProviderConfig {
-    return providers.value.firstOrNull { it.id == agent.providerConfigId }
-      ?: providers.value.firstOrNull()
-      ?: ProviderConfig(
-        id = "prov_cosmic_cloud",
-        userId = currentUserId,
-        providerType = ProviderType.COSMIC_CLOUD.name,
-        displayName = "Cosmic Cloud Gemini",
-        selectedModel = "gemini-4-hydrogen",
-        connectionStatus = ConnectionStatus.CONNECTED.name,
-      )
-  }
-
-  fun completeOnboarding() {
-    val pref = preferences.value ?: UserPreferences(userId = currentUserId)
-    viewModelScope.launch {
-      repository.updatePreferences(pref.copy(onboardingDone = true))
-    }
-  }
-
-  // --- Provider Management ---
+  // --- AI Providers ---
   suspend fun testProviderConnection(
     providerType: ProviderType,
     apiKey: String,
@@ -363,59 +483,192 @@ class CosmicViewModel(
     apiKey: String,
     createCompanionAgent: Boolean = false,
   ) {
-    viewModelScope.launch {
-      val res = repository.saveProvider(config)
-      res.onSuccess { id ->
-        if (apiKey.isNotBlank()) keyVault.saveSecret(id, apiKey.trim())
-        if (createCompanionAgent) {
-          val agentName = when (config.resolvedType()) {
-            ProviderType.GEMINI, ProviderType.COSMIC_CLOUD -> "Jarvis"
-            ProviderType.OPENAI -> "Friday"
-            ProviderType.ANTHROPIC -> "Alfred"
-            ProviderType.META_LLAMA -> "Neo"
-            ProviderType.CUSTOM -> config.displayName.take(20)
-          }
-          repository.saveAgent(
-            AgentProfile(
-              userId = currentUserId,
-              name = "$agentName (${config.displayName.take(16)})",
-              avatarKey = "orb_cyan",
-              providerConfigId = id,
-              providerType = config.providerType,
-              modelId = config.selectedModel,
-              personality = "Dedicated agent powered by ${config.displayName}",
-              wakeWord = agentName,
-            ),
-          )
+    val cleanId = config.id.ifBlank { "prov_${UUID.randomUUID().toString().replace("-", "").take(10)}" }
+    val finalConfig = config.copy(id = cleanId)
+    repository.saveProvider(finalConfig).onSuccess { id ->
+      if (apiKey.isNotBlank()) keyVault.saveSecret(id, apiKey.trim())
+      if (createCompanionAgent) {
+        val agentName = when (finalConfig.resolvedType()) {
+          ProviderType.GEMINI -> "Cosmic"
+          ProviderType.OPENAI -> "Friday"
+          ProviderType.ANTHROPIC -> "Alfred"
+          ProviderType.META_LLAMA -> "Neo"
+          ProviderType.CUSTOM -> finalConfig.displayName.take(16)
         }
-        // Automatically ensure provider widget exists on primary dashboard
-        ensureProviderDashboardWidget(id, config.displayName, config.selectedModel)
-        _statusBanner.value = "Saved provider ${config.displayName}"
-      }.onFailure { err ->
-        _bannerError.value = err.message ?: "Failed to save provider"
+        repository.saveAgent(
+          AgentProfile(
+            name = "$agentName (${finalConfig.selectedModel.take(14)})",
+            providerConfigId = id,
+            providerType = finalConfig.providerType,
+            modelId = finalConfig.selectedModel,
+            wakeWord = agentName,
+          ),
+        )
       }
+      _statusBanner.value = "Saved provider ${finalConfig.displayName}"
+    }.onFailure { err ->
+      _bannerError.value = err.message ?: "Failed to save provider"
     }
   }
 
+  fun activateProvider(providerId: String) {
+    repository.activateProvider(providerId)
+    _statusBanner.value = "Switched active AI provider"
+  }
+
   fun removeProvider(providerId: String) {
-    viewModelScope.launch {
-      keyVault.removeSecret(providerId)
-      repository.deleteProvider(providerId)
-    }
+    keyVault.removeSecret(providerId)
+    repository.deleteProvider(providerId)
   }
 
   fun hasApiKey(providerId: String): Boolean = keyVault.hasSecret(providerId)
 
-  // --- Chat & Streaming Inference ---
-  fun addAttachmentFromUri(uri: Uri) {
-    viewModelScope.launch {
-      val att = DocumentEngine.readAttachmentFromUri(appContext, uri)
-      if (att != null) {
-        _pendingAttachments.value = _pendingAttachments.value + att
-        _statusBanner.value = "Attached ${att.label}"
-      } else {
-        _bannerError.value = "Could not attach file (ensure images are under 20MB)."
+  // --- Database Connectors (Mobile Storage+RAM, Supabase, Custom DB REST) ---
+  suspend fun testDatabaseConnection(
+    dbType: DatabaseType,
+    endpointUrl: String,
+    tableName: String,
+    apiKey: String,
+  ): Result<String> = databaseClient.testConnection(dbType, endpointUrl, tableName, apiKey)
+
+  fun saveDatabaseWithKey(
+    config: DatabaseConfig,
+    apiKey: String,
+  ) {
+    val targetId = config.id.ifBlank { "db_${UUID.randomUUID().toString().replace("-", "").take(10)}" }
+    if (apiKey.isNotBlank()) {
+      keyVault.saveSecret(databaseClient.vaultSlot(targetId), apiKey.trim())
+    }
+    repository.saveDatabase(config.copy(id = targetId))
+      .onSuccess {
+        _statusBanner.value = "Saved database ${config.displayName}"
+        if (config.autoSync && config.resolvedType() != DatabaseType.LOCAL_MOBILE) {
+          syncDatabaseNow(config.copy(id = targetId))
+        }
       }
+      .onFailure { err -> _bannerError.value = err.message ?: "Failed to save database" }
+  }
+
+  fun activateDatabase(dbId: String) {
+    repository.activateDatabase(dbId)
+    _statusBanner.value = "Active storage updated"
+  }
+
+  fun removeDatabase(dbId: String) {
+    keyVault.removeSecret(databaseClient.vaultSlot(dbId))
+    repository.deleteDatabase(dbId)
+    _statusBanner.value = "Database removed (Mobile Storage + RAM active)"
+  }
+
+  fun hasDatabaseKey(dbId: String): Boolean = keyVault.hasSecret(databaseClient.vaultSlot(dbId))
+
+  fun syncDatabaseNow(config: DatabaseConfig) {
+    viewModelScope.launch {
+      val snapshot = repository.exportWorkspaceSnapshotJson()
+      databaseClient.pushSnapshot(config, snapshot).onSuccess { msg ->
+        repository.saveDatabase(
+          config.copy(
+            connectionStatus = ConnectionStatus.CONNECTED.name,
+            lastSyncMs = System.currentTimeMillis(),
+            lastError = "",
+          ),
+        )
+        _statusBanner.value = msg
+      }.onFailure { err ->
+        repository.saveDatabase(
+          config.copy(
+            connectionStatus = ConnectionStatus.ERROR.name,
+            lastError = err.message.orEmpty(),
+          ),
+        )
+        _bannerError.value = err.message ?: "Database sync failed"
+      }
+    }
+  }
+
+  fun pullDatabaseSnapshot(config: DatabaseConfig) {
+    viewModelScope.launch {
+      databaseClient.pullSnapshot(config).onSuccess { json ->
+        repository.importWorkspaceSnapshotJson(json).onSuccess {
+          _statusBanner.value = "Restored workspace from ${config.displayName}"
+        }.onFailure { err ->
+          _bannerError.value = err.message ?: "Snapshot parse failed"
+        }
+      }.onFailure { err ->
+        _bannerError.value = err.message ?: "Pull failed"
+      }
+    }
+  }
+
+  // --- Agents, Projects, Skills, Documents ---
+  fun saveAgent(agent: AgentProfile) {
+    repository.saveAgent(agent)
+    _statusBanner.value = "Saved agent ${agent.name}"
+  }
+
+  fun deleteAgent(agentId: String) {
+    repository.deleteAgent(agentId)
+  }
+
+  fun saveProject(project: ProjectWorkspace) {
+    repository.saveProject(project)
+    repository.updatePreferences(preferences.value.copy(activeProjectId = project.id))
+    _statusBanner.value = "Saved workspace ${project.name}"
+  }
+
+  fun selectProject(projectId: String) {
+    repository.updatePreferences(preferences.value.copy(activeProjectId = projectId))
+  }
+
+  fun toggleSkill(skillId: String) {
+    repository.toggleSkill(skillId)
+  }
+
+  fun saveSkill(skill: SkillDefinition) {
+    repository.saveSkill(skill)
+    _statusBanner.value = "Saved skill ${skill.name}"
+  }
+
+  fun exportDocument(title: String, body: String, format: ExportFileFormat) {
+    val rec = documentEngine.saveExport(title, body, format)
+    _generatedFiles.value = documentEngine.listSavedFiles()
+    _statusBanner.value = "Exported ${rec.fileName}"
+  }
+
+  fun deleteExport(record: GeneratedFileRecord) {
+    documentEngine.deleteExport(record.localPath)
+    _generatedFiles.value = documentEngine.listSavedFiles()
+  }
+
+  fun shareExport(record: GeneratedFileRecord) {
+    documentEngine.shareExport(appContext, record)
+  }
+
+  // --- Attachments ---
+  fun addAttachmentFromUri(uri: Uri) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val cr = appContext.contentResolver
+      val mime = cr.getType(uri) ?: "application/octet-stream"
+      var displayName = "attachment"
+      cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) displayName = c.getString(0) ?: "attachment"
+      }
+      val base64 = if (mime.startsWith("image/")) {
+        runCatching {
+          cr.openInputStream(uri)?.use { stream ->
+            val bytes = stream.readBytes()
+            if (bytes.size <= 2_500_000) Base64.encodeToString(bytes, Base64.NO_WRAP) else ""
+          }.orEmpty()
+        }.getOrDefault("")
+      } else ""
+
+      val item = PendingAttachment(
+        displayName = displayName,
+        mimeType = mime,
+        localUri = uri.toString(),
+        base64Preview = base64,
+      )
+      _pendingAttachments.value = _pendingAttachments.value + item
     }
   }
 
@@ -423,697 +676,549 @@ class CosmicViewModel(
     _pendingAttachments.value = _pendingAttachments.value.filterNot { it.id == id }
   }
 
+  // --- Normal Chat + Unified Task Execution ---
   fun sendMessage(rawPrompt: String, speakResponse: Boolean = false) {
     val prompt = rawPrompt.trim()
-    if (prompt.isBlank() && _pendingAttachments.value.isEmpty()) return
-
-    // Name-based Agent addressing (e.g., "@Friday check this" or "Alfred, build...")
-    val addressedAgent = agents.value.firstOrNull { agent ->
-      val lower = prompt.lowercase()
-      val name = agent.name.lowercase()
-      lower.startsWith("@$name") || lower.startsWith("$name,") || lower.startsWith("$name:")
-    } ?: activeAgent()
-
-    val attachmentsSnapshot = _pendingAttachments.value
+    val attachments = _pendingAttachments.value
+    if (prompt.isBlank() && attachments.isEmpty()) return
     _pendingAttachments.value = emptyList()
+
+    val sid = preferences.value.activeSessionId
+    val agent = activeAgent()
+    val userMsg = ChatMessage(
+      sessionId = sid,
+      role = MessageRole.USER,
+      text = prompt.ifBlank { "Analyze attached files" },
+      attachmentNames = attachments.map { it.displayName },
+    )
+    repository.addMessage(userMsg)
+
+    // Unified Chat: directly detect & execute phone tasks, screen reading, or full multi-step automation!
+    val taskResult = taskExecutor.tryExecute(prompt)
+    val provider = activeProvider()
+    if (taskResult.handled) {
+      val sensitiveCat = SensitiveActionGuard.classify(prompt)
+      if (sensitiveCat != null) {
+        generationJob?.cancel()
+        generationJob = viewModelScope.launch {
+          val ok = SensitiveActionGuard.requestConfirmation(sensitiveCat, "Execute '${prompt.take(70)}'?")
+          if (ok) {
+            val confirmRes = taskExecutor.tryExecute(prompt)
+            repository.addMessage(
+              ChatMessage(
+                sessionId = sid,
+                role = MessageRole.ASSISTANT,
+                text = confirmRes.summary,
+                agentName = "${agent.name} Task",
+                isTaskLog = true,
+              ),
+            )
+            if (speakResponse) voiceEngine.speakForAgent(confirmRes.summary, agent)
+          } else {
+            val cancelMsg = "Cancelled: ${sensitiveCat.title} was not confirmed."
+            repository.addMessage(
+              ChatMessage(
+                sessionId = sid,
+                role = MessageRole.ASSISTANT,
+                text = cancelMsg,
+                agentName = "${agent.name} Guard",
+                isTaskLog = true,
+              ),
+            )
+          }
+        }
+        return
+      }
+      val reply = ChatMessage(
+        sessionId = sid,
+        role = MessageRole.ASSISTANT,
+        text = taskResult.summary,
+        agentName = "${agent.name} Task",
+        isTaskLog = true,
+      )
+      repository.addMessage(reply)
+      if (speakResponse) voiceEngine.speakForAgent(taskResult.summary, agent)
+      return
+    }
+
+    if (taskResult.isScreenReadRequest || taskResult.requiresAutonomousLoop) {
+      generationJob?.cancel()
+      generationJob = viewModelScope.launch {
+        _streamingText.value = if (taskResult.isScreenReadRequest) {
+          "Reading current phone screen..."
+        } else {
+          "Planning phone automation..."
+        }
+        OverlayStateBridge.setAiBusy(true)
+        voiceEngine.setTaskRunning(true)
+        try {
+          val deviceAgent = AutonomousDeviceAgent(appContext, aiClient)
+          val finalSummary = if (taskResult.isScreenReadRequest) {
+            deviceAgent.readCurrentScreen(provider = provider, agentName = agent.name, userQuestion = prompt)
+          } else {
+            deviceAgent.runGoalLoop(
+              goal = prompt,
+              provider = provider,
+              maxSteps = if (taskResult.isSingleStepControl) 5 else 22,
+              isSingleStepCommand = taskResult.isSingleStepControl,
+              agentName = agent.name,
+            ) { progress ->
+              _streamingText.value = progress
+            }
+          }
+          _streamingText.value = null
+          repository.addMessage(
+            ChatMessage(
+              sessionId = sid,
+              role = MessageRole.ASSISTANT,
+              text = finalSummary,
+              agentName = if (taskResult.isScreenReadRequest) "${agent.name} • Screen Reader" else "${agent.name} Control",
+              isTaskLog = true,
+            ),
+          )
+          if (speakResponse) voiceEngine.speakForAgent(finalSummary, agent)
+        } catch (_: CancellationException) {
+          _streamingText.value = null
+        } finally {
+          _streamingText.value = null
+          OverlayStateBridge.setAiBusy(false)
+          voiceEngine.setTaskRunning(false)
+        }
+      }
+      return
+    }
+
+    val history = currentMessages.value
+    val isOfflineOrNoKey = !OfflineAssistantEngine.isNetworkAvailable(appContext) || !hasApiKey(provider.id)
+    if (isOfflineOrNoKey && attachments.isEmpty()) {
+      val offlineAnswer = OfflineAssistantEngine.answerOfflineChat(userMsg.text, agent, history)
+      repository.addMessage(
+        ChatMessage(
+          sessionId = sid,
+          role = MessageRole.ASSISTANT,
+          text = offlineAnswer,
+          agentName = "${agent.name} (Offline)",
+        ),
+      )
+      if (speakResponse) voiceEngine.speakForAgent(offlineAnswer, agent)
+      return
+    }
+
+    val activeSkills = skills.value.filter { it.enabled }.joinToString("\n") { "- ${it.name}: ${it.promptTemplate}" }
+    val project = projects.value.firstOrNull { it.id == preferences.value.activeProjectId }
+    val liveSnap = if (AccessibilityBridge.connected.value) {
+      AccessibilityBridge.getBestScreenSnapshot(preferExternal = true)
+    } else null
+    val systemPrompt = buildString {
+      append("You are ${agent.name} inside COSMIC AI. ${agent.personality}\n")
+      if (project != null) append("Workspace '${project.name}': ${project.systemInstruction}\n")
+      if (_thinkHarder.value) append("Think step by step thoroughly before giving the final clear answer.\n")
+      if (activeSkills.isNotBlank()) append("Enabled Skills:\n$activeSkills\n")
+      if (liveSnap != null && liveSnap.promptSummary.isNotBlank()) {
+        append("\nLive Phone Screen Context (${liveSnap.packageName.ifBlank { "foreground" }}):\n")
+        append(liveSnap.promptSummary.take(2600))
+        append("\n")
+      }
+    }
 
     generationJob?.cancel()
     generationJob = viewModelScope.launch {
+      _streamingText.value = ""
+      OverlayStateBridge.setAiBusy(true)
+      voiceEngine.setTaskRunning(true)
       try {
-        var chatId = _activeChatId.value
-        if (chatId.isBlank()) {
-          val createRes = repository.createOrUpdateChat(
-            ChatSession(
-              userId = currentUserId,
-              title = prompt.take(42).ifBlank { "New Chat" },
-              chatMode = if (_activeProjectId.value != null) ChatMode.PROJECT.name else ChatMode.STANDARD.name,
-              agentId = addressedAgent.id,
-              projectId = _activeProjectId.value.orEmpty(),
-              thinkHarder = _thinkHarder.value,
-            ),
-          )
-          chatId = createRes.getOrThrow()
-          _activeChatId.value = chatId
-        }
-
-        repository.addMessage(
-          chatId,
-          ChatMessage(
-            userId = currentUserId,
-            role = MessageRole.USER.name,
-            senderName = "You",
-            content = prompt,
-            attachmentLabels = attachmentsSnapshot.map { it.label },
-          ),
-        )
-
-        val project = _activeProjectId.value?.let { pid -> projects.value.firstOrNull { it.id == pid } }
-        val activeSkills = SkillEngine.matchRelevantSkills(prompt, addressedAgent, project, skills.value)
-        val systemPrompt = SkillEngine.buildSystemPrompt(addressedAgent, project, activeSkills, _thinkHarder.value)
-
-        _aiActivity.value = when {
-          _thinkHarder.value -> AiActivityState.REASONING
-          prompt.contains("code", ignoreCase = true) || prompt.contains("build", ignoreCase = true) -> AiActivityState.CODING
-          prompt.contains("research", ignoreCase = true) -> AiActivityState.RESEARCH
-          else -> AiActivityState.THINKING
-        }
-        _streamingContent.value = ""
-
-        val provider = providerForAgent(addressedAgent)
-        val result = aiClient.streamChatCompletion(
+        aiClient.streamChat(
           provider = provider,
-          modelOverride = addressedAgent.modelId,
           systemPrompt = systemPrompt,
-          history = activeMessages.value,
-          userPrompt = prompt,
-          attachments = attachmentsSnapshot,
-          thinkHarder = _thinkHarder.value,
-          onDelta = { partial -> _streamingContent.value = partial },
-        )
-
-        _streamingContent.value = null
-        val savedArtifactId = maybeAutoSaveCodeArtifact(result.text, prompt, project?.id.orEmpty())
-
-        repository.addMessage(
-          chatId,
-          ChatMessage(
-            userId = currentUserId,
-            role = MessageRole.ASSISTANT.name,
-            senderName = addressedAgent.name,
-            agentId = addressedAgent.id,
-            modelId = result.modelUsed,
-            content = result.text,
-            reasoningSummary = if (_thinkHarder.value) "Deep Reasoning • Skills: ${activeSkills.joinToString { it.name }}" else "",
-            artifactId = savedArtifactId,
-          ),
-        )
-        repository.incrementProviderUsage(
-          providerId = provider.id,
-          tokensDelta = result.estimatedTokens,
-          costDelta = result.estimatedTokens * 0.000002,
-        )
-        _aiActivity.value = AiActivityState.COMPLETED
-        if (speakResponse) {
-          voiceEngine.speakForAgent(result.text, addressedAgent)
+          history = history,
+          userPrompt = userMsg.text,
+          attachments = attachments,
+        ).collect { chunk ->
+          when (chunk) {
+            is StreamChunk.Delta -> _streamingText.value = chunk.text
+            is StreamChunk.Completed -> {
+              _streamingText.value = null
+              val assistantMsg = ChatMessage(
+                sessionId = sid,
+                role = MessageRole.ASSISTANT,
+                text = chunk.fullText,
+                agentName = agent.name,
+              )
+              repository.addMessage(assistantMsg)
+              if (speakResponse) voiceEngine.speakForAgent(chunk.fullText, agent)
+            }
+            is StreamChunk.Failed -> {
+              _streamingText.value = null
+              val offlineFallback = OfflineAssistantEngine.answerOfflineChat(userMsg.text, agent, history)
+              repository.addMessage(
+                ChatMessage(
+                  sessionId = sid,
+                  role = MessageRole.ASSISTANT,
+                  text = offlineFallback,
+                  agentName = "${agent.name} (Offline)",
+                ),
+              )
+              if (speakResponse) voiceEngine.speakForAgent(offlineFallback, agent)
+            }
+          }
         }
-      } catch (e: CancellationException) {
-        _streamingContent.value = null
-        _aiActivity.value = AiActivityState.IDLE
-        throw e
-      } catch (e: Exception) {
-        _streamingContent.value = null
-        _aiActivity.value = AiActivityState.ERROR
-        _bannerError.value = e.localizedMessage ?: "AI request failed"
+      } catch (_: CancellationException) {
+        _streamingText.value = null
+      } finally {
+        _streamingText.value = null
+        OverlayStateBridge.setAiBusy(false)
+        voiceEngine.setTaskRunning(false)
       }
     }
+  }
+
+  fun editUserMessageAndResend(message: ChatMessage, newText: String) {
+    repository.replaceMessagesFrom(message.sessionId, message.id)
+    sendMessage(newText)
   }
 
   fun stopGeneration() {
     generationJob?.cancel()
-    _streamingContent.value = null
-    _aiActivity.value = AiActivityState.IDLE
-    _collabProgress.value = null
+    generationJob = null
+    _streamingText.value = null
+    OverlayStateBridge.setAiBusy(false)
+    voiceEngine.setTaskRunning(false)
+    AccessibilityBridge.emergencyStop()
   }
 
-  fun regenerateLastResponse() {
-    val lastUser = activeMessages.value.lastOrNull { it.resolvedRole() == MessageRole.USER } ?: return
-    sendMessage(lastUser.content)
+  // --- Interactive Multi-Agent Collaboration with History & Voice Interrupt ---
+  fun selectCollabSession(sessionId: String) {
+    stopCollabDiscussion()
+    repository.updatePreferences(preferences.value.copy(activeCollabSessionId = sessionId))
   }
 
-  fun editUserMessageAndResend(message: ChatMessage, newText: String) {
-    val chatId = _activeChatId.value
-    if (chatId.isBlank()) return
-    viewModelScope.launch {
-      repository.updateMessage(chatId, message.id, newText)
-      sendMessage(newText)
-    }
+  fun createNewCollabSession(
+    topic: String = "",
+    agentIds: List<String> = agents.value.take(2).map { it.id },
+    maxRounds: Int = 3,
+  ) {
+    stopCollabDiscussion()
+    repository.createCollabSession(topic, agentIds, maxRounds)
   }
 
-  // --- Multi-Agent 4-Agent Collab Chat ---
-  fun startFourAgentCollab(task: String, selectedAgentIds: List<String>) {
-    if (task.isBlank()) return
-    generationJob?.cancel()
-    generationJob = viewModelScope.launch {
-      try {
-        val chosenAgents = if (selectedAgentIds.isNotEmpty()) {
-          agents.value.filter { it.id in selectedAgentIds }.take(4)
-        } else {
-          agents.value.take(4)
-        }
-        val chatRes = repository.createOrUpdateChat(
-          ChatSession(
-            userId = currentUserId,
-            title = "Collab: ${task.take(36)}",
-            chatMode = ChatMode.COLLAB.name,
-            agentId = chosenAgents.firstOrNull()?.id.orEmpty(),
-            thinkHarder = _thinkHarder.value,
-            collabAgentIds = chosenAgents.map { it.id },
-          ),
-        )
-        val chatId = chatRes.getOrThrow()
-        _activeChatId.value = chatId
-        _workspaceDest.value = WorkspaceDrawerDest.COLLAB
-
-        repository.addMessage(
-          chatId,
-          ChatMessage(
-            userId = currentUserId,
-            role = MessageRole.USER.name,
-            senderName = "You",
-            content = task,
-          ),
-        )
-
-        val provMap = providers.value.associateBy { it.id }
-        val fallbackProv = providers.value.firstOrNull()
-          ?: ProviderConfig(id = "prov_cosmic_cloud", providerType = ProviderType.COSMIC_CLOUD.name, displayName = "Cosmic Cloud", selectedModel = "gemini-4-hydrogen")
-
-        val attachmentsSnapshot = _pendingAttachments.value
-        _pendingAttachments.value = emptyList()
-
-        val result = orchestrator.runFourAgentCollaboration(
-          task = task,
-          agents = chosenAgents,
-          providersById = provMap,
-          fallbackProvider = fallbackProv,
-          attachments = attachmentsSnapshot,
-          thinkHarder = _thinkHarder.value,
-          onProgress = { _collabProgress.value = it },
-          onActivity = { _aiActivity.value = it },
-          onMessageProduced = { msg -> repository.addMessage(chatId, msg.copy(userId = currentUserId)) },
-          onUsageRecorded = { pid, tokens -> repository.incrementProviderUsage(pid, tokens, tokens * 0.000002) },
-        )
-        _collabProgress.value = null
-        result.onFailure { err -> _bannerError.value = err.message ?: "Collaboration failed" }
-      } catch (e: CancellationException) {
-        _collabProgress.value = null
-        _aiActivity.value = AiActivityState.IDLE
-        throw e
-      } catch (e: Exception) {
-        _collabProgress.value = null
-        _aiActivity.value = AiActivityState.ERROR
-        _bannerError.value = e.message ?: "Collaboration error"
-      }
-    }
+  fun deleteCollabSession(sessionId: String) {
+    stopCollabDiscussion()
+    repository.deleteCollabSession(sessionId)
   }
 
-  // --- Agents, Projects, Skills, Artifacts CRUD ---
-  fun saveAgent(agent: AgentProfile) {
-    viewModelScope.launch {
-      repository.saveAgent(agent.copy(userId = currentUserId))
-        .onSuccess { _statusBanner.value = "Saved agent ${agent.name}" }
-        .onFailure { _bannerError.value = it.message }
-    }
-  }
-
-  fun duplicateAgent(agent: AgentProfile) {
-    saveAgent(agent.copy(id = "", name = "${agent.name} Copy"))
-  }
-
-  fun deleteAgent(agentId: String) {
-    viewModelScope.launch { repository.deleteAgent(agentId) }
-  }
-
-  fun saveProject(project: ProjectWorkspace) {
-    viewModelScope.launch {
-      repository.saveProject(project.copy(userId = currentUserId))
-        .onSuccess { _statusBanner.value = "Project ${project.name} saved" }
-        .onFailure { _bannerError.value = it.message }
-    }
-  }
-
-  fun deleteProject(projectId: String) {
-    viewModelScope.launch { repository.deleteProject(projectId) }
-  }
-
-  fun openProjectChat(project: ProjectWorkspace) {
-    _activeProjectId.value = project.id
-    startNewChat(ChatMode.PROJECT, project.id)
-  }
-
-  fun saveSkill(skill: SkillDefinition) {
-    viewModelScope.launch {
-      repository.saveSkill(skill.copy(userId = currentUserId))
-        .onSuccess { _statusBanner.value = "Skill ${skill.name} saved" }
-        .onFailure { _bannerError.value = it.message }
-    }
-  }
-
-  fun deleteSkill(skillId: String) {
-    viewModelScope.launch { repository.deleteSkill(skillId) }
-  }
-
-  fun saveArtifact(artifact: ArtifactItem, updateExistingVersion: Boolean = true) {
-    viewModelScope.launch {
-      val updated = if (updateExistingVersion && artifact.id.isNotBlank()) {
-        val existing = artifacts.value.firstOrNull { it.id == artifact.id }
-        val prevHistory = existing?.versionHistory.orEmpty()
-        val nextHistory = if (existing != null && existing.content != artifact.content) {
-          (prevHistory + existing.content.take(8000)).takeLast(12)
-        } else prevHistory
-        artifact.copy(
-          userId = currentUserId,
-          versionNumber = (existing?.versionNumber ?: artifact.versionNumber) + 1L,
-          versionHistory = nextHistory,
-        )
-      } else {
-        artifact.copy(userId = currentUserId)
-      }
-      repository.saveArtifact(updated)
-        .onSuccess { id ->
-          _activeArtifactId.value = id
-          _statusBanner.value = "Artifact saved (v${updated.versionNumber})"
-        }
-        .onFailure { _bannerError.value = it.message }
-    }
-  }
-
-  fun duplicateArtifact(artifact: ArtifactItem) {
-    saveArtifact(
-      artifact.copy(id = "", title = "${artifact.title} Copy", versionNumber = 1L, versionHistory = emptyList()),
-      updateExistingVersion = false,
+  fun updateActiveCollabConfig(agentIds: List<String>, maxRounds: Int) {
+    val sid = preferences.value.activeCollabSessionId
+    repository.updateCollabSessionConfig(
+      sessionId = sid,
+      agentIds = agentIds,
+      maxRounds = maxRounds.coerceIn(1, 6),
     )
   }
 
-  fun deleteArtifact(artifactId: String) {
-    viewModelScope.launch {
-      repository.deleteArtifact(artifactId)
-      if (_activeArtifactId.value == artifactId) _activeArtifactId.value = null
-    }
+  fun toggleCollabVoiceEnabled(enabled: Boolean) {
+    _collabVoiceEnabled.value = enabled
+    if (!enabled) voiceEngine.stopVoiceSession()
   }
 
-  fun openArtifact(artifactId: String) {
-    _activeArtifactId.value = artifactId
-    navigateWorkspace(WorkspaceDrawerDest.ARTIFACTS)
+  fun stopCollabDiscussion() {
+    collabJob?.cancel()
+    collabJob = null
+    _collabBusy.value = false
+    _activeCollabSpeaker.value = null
+    voiceEngine.setTaskRunning(false)
   }
 
-  fun refineArtifactWithAi(artifact: ArtifactItem, instruction: String) {
-    viewModelScope.launch {
-      _aiActivity.value = AiActivityState.CODING
-      val agent = activeAgent()
-      val provider = providerForAgent(agent)
-      val res = runCatching {
-        aiClient.streamChatCompletion(
-          provider = provider,
-          modelOverride = agent.modelId,
-          systemPrompt = "You are updating an existing ${artifact.artifactType} artifact titled '${artifact.title}'. Output ONLY the complete updated code without commentary.",
-          history = emptyList(),
-          userPrompt = "Current code:\n${artifact.content}\n\nRequested modification:\n$instruction",
-          attachments = emptyList(),
-          thinkHarder = _thinkHarder.value,
-          onDelta = {},
-        )
-      }
-      res.onSuccess { out ->
-        val cleaned = extractFencedCode(out.text)?.second ?: out.text
-        saveArtifact(artifact.copy(content = cleaned), updateExistingVersion = true)
-        _aiActivity.value = AiActivityState.COMPLETED
-      }.onFailure { err ->
-        _aiActivity.value = AiActivityState.ERROR
-        _bannerError.value = err.message ?: "Artifact update failed"
-      }
-    }
-  }
-
-  private suspend fun maybeAutoSaveCodeArtifact(responseText: String, prompt: String, projectId: String): String {
-    val block = extractFencedCode(responseText) ?: return ""
-    val (lang, code) = block
-    if (code.length < 60) return ""
-    val type = when (lang.lowercase()) {
-      "html", "htm" -> ArtifactType.HTML
-      "jsx", "tsx", "react" -> ArtifactType.REACT
-      "svg" -> ArtifactType.SVG
-      "md", "markdown" -> ArtifactType.MARKDOWN
-      else -> ArtifactType.CODE
-    }
-    val existingId = _activeArtifactId.value
-    val shouldUpdate = existingId != null && (prompt.contains("update", true) || prompt.contains("change", true) || prompt.contains("fix", true))
-    val target = if (shouldUpdate) {
-      val prev = artifacts.value.firstOrNull { it.id == existingId }
-      if (prev != null) {
-        prev.copy(
-          content = code,
-          language = lang,
-          versionNumber = prev.versionNumber + 1L,
-          versionHistory = (prev.versionHistory + prev.content.take(8000)).takeLast(12),
-        )
-      } else null
-    } else null
-
-    val toSave = target ?: ArtifactItem(
-      userId = currentUserId,
-      title = prompt.take(40).ifBlank { "Generated $lang" },
-      artifactType = type.name,
-      language = lang.ifBlank { "html" },
-      content = code,
-      projectId = projectId,
-    )
-    return repository.saveArtifact(toSave).getOrDefault("")
-  }
-
-  private fun extractFencedCode(text: String): Pair<String, String>? {
-    val regex = Regex("```([a-zA-Z0-9_-]*)\\n([\\s\\S]*?)```")
-    val match = regex.find(text) ?: return null
-    return match.groupValues[1].ifBlank { "txt" } to match.groupValues[2].trim()
-  }
-
-  // --- Image Generation Studio ---
-  fun generateImage(prompt: String, spec: ImageGenSpec, referenceBitmap: Bitmap? = null) {
+  fun startOrResumeCollabDiscussion(
+    rawText: String,
+    selectedAgentIds: List<String>,
+    maxRounds: Int = 3,
+  ) {
+    val prompt = rawText.trim()
     if (prompt.isBlank()) return
-    viewModelScope.launch {
-      _imageGenLoading.value = true
-      _aiActivity.value = AiActivityState.IMAGE_GEN
-      val preferred = providers.value.firstOrNull {
-        it.resolvedType() == ProviderType.COSMIC_CLOUD || it.resolvedType() == ProviderType.GEMINI || it.resolvedType() == ProviderType.OPENAI
-      } ?: providerForAgent(activeAgent())
 
-      val result = aiClient.generateImage(preferred, prompt, spec, referenceBitmap)
-      _imageGenLoading.value = false
-      result.onSuccess { bmp ->
-        _aiActivity.value = AiActivityState.COMPLETED
-        val entry = GeneratedImageEntry(
-          id = UUID.randomUUID().toString(),
-          prompt = prompt,
-          style = spec.style,
-          aspectRatio = spec.aspectRatio,
-          bitmap = bmp,
-        )
-        _generatedImages.value = listOf(entry) + _generatedImages.value
-        _statusBanner.value = "Image generated successfully"
-      }.onFailure { err ->
-        _aiActivity.value = AiActivityState.ERROR
-        _bannerError.value = err.localizedMessage ?: "Image generation failed"
-      }
-    }
-  }
+    // Interrupt any active turn immediately so agents pivot to the user's new input
+    collabJob?.cancel()
 
-  fun saveBitmapToGallery(bitmap: Bitmap, title: String) {
-    viewModelScope.launch {
-      val saved = runCatching {
-        val values = ContentValues().apply {
-          put(MediaStore.Images.Media.DISPLAY_NAME, "${title.take(24)}_${System.currentTimeMillis()}.png")
-          put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/CosmicAI")
-          }
-        }
-        val uri = appContext.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-          ?: throw IllegalStateException("MediaStore insert failed")
-        appContext.contentResolver.openOutputStream(uri)?.use { out ->
-          bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        }
-      }
-      saved.onSuccess { _statusBanner.value = "Saved to Photos Gallery" }
-        .onFailure { _bannerError.value = "Gallery save failed: ${it.message}" }
-    }
-  }
+    val pool = agents.value.filter { it.id in selectedAgentIds }.ifEmpty { agents.value.take(2) }
+    val resolvedIds = pool.map { it.id }
+    val rounds = maxRounds.coerceIn(1, 6)
+    val sid = preferences.value.activeCollabSessionId
 
-  // --- File Studio ---
-  fun generateRealDocument(title: String, body: String, format: ExportFileFormat) {
-    viewModelScope.launch {
-      _aiActivity.value = AiActivityState.FILE_GEN
-      runCatching {
-        DocumentEngine.generateRealFile(appContext, title, body, format)
-      }.onSuccess { record ->
-        _generatedFiles.value = listOf(record) + _generatedFiles.value
-        _aiActivity.value = AiActivityState.COMPLETED
-        _statusBanner.value = "Created ${record.file.name} (${record.sizeBytes} bytes)"
-      }.onFailure { err ->
-        _aiActivity.value = AiActivityState.ERROR
-        _bannerError.value = err.message ?: "File generation failed"
-      }
-    }
-  }
+    repository.updateCollabSessionConfig(
+      sessionId = sid,
+      agentIds = resolvedIds,
+      topic = prompt,
+      maxRounds = rounds,
+    )
 
-  fun shareGeneratedFile(record: GeneratedFileRecord) {
-    DocumentEngine.shareFile(appContext, record)
-  }
-
-  // --- Browser & URL-to-Widget ---
-  fun updateBrowserLocation(url: String, title: String) {
-    _browserUrl.value = url
-    if (title.isNotBlank()) _browserPageTitle.value = title
-    if (url.startsWith("http") && _browserHistory.value.firstOrNull() != url) {
-      _browserHistory.value = (listOf(url) + _browserHistory.value).take(50)
-    }
-  }
-
-  fun setExtractedBrowserText(text: String) {
-    _browserPageSummaryInput.value = text
-  }
-
-  fun addBookmark(title: String, url: String) {
-    viewModelScope.launch {
-      repository.saveBookmark(BrowserBookmark(userId = currentUserId, title = title, url = url))
-        .onSuccess { _statusBanner.value = "Bookmarked $title" }
-    }
-  }
-
-  fun deleteBookmark(id: String) {
-    viewModelScope.launch { repository.deleteBookmark(id) }
-  }
-
-  fun addUrlAsDashboardWidget(title: String, url: String, spanCols: Int = 2) {
-    viewModelScope.launch {
-      val page = dashboards.value.firstOrNull() ?: DashboardPage(
-        id = "page_main",
-        userId = currentUserId,
-        pageName = "Command Center",
-        widgetsJson = BuiltInCatalog.defaultDashboardWidgetsJson(),
-      )
-      val list = parseWidgetsJson(page.widgetsJson).toMutableList()
-      list.add(
-        0,
-        DashboardWidgetItem(
-          id = "w_url_${System.currentTimeMillis()}",
-          type = "WEB_EMBED",
-          title = title.ifBlank { url.removePrefix("https://").take(28) },
-          subtitle = url,
-          spanCols = spanCols.coerceIn(1, 2),
-          url = url,
-        ),
-      )
-      repository.saveDashboardPage(page.copy(widgetsJson = serializeWidgetsJson(list)))
-        .onSuccess { _statusBanner.value = "Added $title widget to Home Dashboard" }
-    }
-  }
-
-  private suspend fun ensureProviderDashboardWidget(providerId: String, name: String, model: String) {
-    val page = dashboards.value.firstOrNull() ?: return
-    val list = parseWidgetsJson(page.widgetsJson).toMutableList()
-    if (list.any { it.targetId == providerId }) return
-    list.add(
-      0,
-      DashboardWidgetItem(
-        id = "w_prov_$providerId",
-        type = "PROVIDER_STATS",
-        title = name,
-        subtitle = model,
-        spanCols = 1,
-        targetId = providerId,
+    repository.addCollabMessage(
+      CollabMessage(
+        sessionId = sid,
+        senderName = "You",
+        isUser = true,
+        text = prompt,
       ),
     )
-    repository.saveDashboardPage(page.copy(widgetsJson = serializeWidgetsJson(list)))
-  }
 
-  fun saveDashboardWidgets(page: DashboardPage, widgets: List<DashboardWidgetItem>) {
-    viewModelScope.launch {
-      repository.saveDashboardPage(page.copy(widgetsJson = serializeWidgetsJson(widgets)))
+    collabJob = viewModelScope.launch {
+      _collabBusy.value = true
+      voiceEngine.setTaskRunning(true)
+      try {
+        val wantsScreen = AccessibilityBridge.connected.value
+        val (screenSnap, screenShot) = if (wantsScreen) {
+          AutonomousDeviceAgent(appContext, aiClient).captureScreenContext(includeScreenshot = true)
+        } else (null to null)
+
+        for (round in 1..rounds) {
+          for (ag in pool) {
+            _activeCollabSpeaker.value = "${ag.name} (Round $round/$rounds)"
+            val agentProvider = providers.value.firstOrNull { it.id == ag.providerConfigId }
+              ?: activeProvider()
+            val recentTranscript = currentCollabMessages.value
+              .takeLast(14)
+              .joinToString("\n") { m ->
+                val tag = if (m.isUser) "USER" else "${m.senderName} (${m.modelId})"
+                "$tag: ${m.text}"
+              }
+
+            val sysPrompt = buildString {
+              append("You are ${ag.name}, collaborating in a live multi-agent roundtable chat with other AI agents and the user.\n")
+              append("Your persona: ${ag.personality}\n")
+              append("Respond directly to the latest messages, build on or respectfully challenge the other agents' points, and strictly prioritize any latest USER interruption/instruction.\n")
+              append("Keep each turn conversational, natural, and crisp (2-4 sentences).")
+              if (screenSnap != null && screenSnap.promptSummary.isNotBlank()) {
+                append("\n\nLive Phone Screen Context visible to all agents (${screenSnap.packageName.ifBlank { "foreground" }}):\n")
+                append(screenSnap.promptSummary.take(2000))
+              }
+            }
+
+            val reply = if (!OfflineAssistantEngine.isNetworkAvailable(appContext) || !hasApiKey(agentProvider.id)) {
+              OfflineAssistantEngine.answerOfflineChat(prompt, ag)
+            } else {
+              val res = aiClient.completeWithVision(
+                provider = agentProvider,
+                systemPrompt = sysPrompt,
+                userPrompt = "Conversation so far:\n$recentTranscript\n\nReply now as ${ag.name} (Round $round of $rounds):",
+                imageBase64 = screenShot,
+              )
+              res.getOrElse { OfflineAssistantEngine.answerOfflineChat(prompt, ag) }
+            }
+            repository.addCollabMessage(
+              CollabMessage(
+                sessionId = sid,
+                senderName = ag.name,
+                senderAgentId = ag.id,
+                isUser = false,
+                modelId = agentProvider.selectedModel.ifBlank { ag.modelId },
+                text = reply,
+              ),
+            )
+            if (_collabVoiceEnabled.value) {
+              voiceEngine.speakForAgent(reply, ag)
+            }
+          }
+        }
+      } catch (_: CancellationException) {
+        // Clean interruption or stop
+      } finally {
+        _collabBusy.value = false
+        _activeCollabSpeaker.value = null
+        voiceEngine.setTaskRunning(false)
+      }
     }
   }
 
-  fun createDashboardPage(name: String) {
-    viewModelScope.launch {
-      repository.saveDashboardPage(
-        DashboardPage(
-          userId = currentUserId,
-          pageName = name.ifBlank { "Workspace ${dashboards.value.size + 1}" },
-          widgetsJson = BuiltInCatalog.defaultDashboardWidgetsJson(),
-          pageOrder = dashboards.value.size.toLong(),
-        ),
-      )
+  fun toggleCollabVoiceSession(selectedAgentIds: List<String>, maxRounds: Int) {
+    if (voiceEngine.state.value.active) {
+      _collabVoiceEnabled.value = false
+      voiceEngine.stopVoiceSession()
+      return
+    }
+    _collabVoiceEnabled.value = true
+    voiceEngine.startVoiceSession(
+      agents = agents.value,
+      continuous = true,
+      onInterruptRequested = {
+        stopCollabDiscussion()
+      },
+    ) { spoken, _ ->
+      startOrResumeCollabDiscussion(spoken, selectedAgentIds, maxRounds)
     }
   }
 
-  fun deleteDashboardPage(pageId: String) {
-    viewModelScope.launch {
-      repository.deleteDashboardPage(pageId)
-    }
-  }
-
-  fun resetPrimaryDashboard() {
-    val page = dashboards.value.firstOrNull() ?: DashboardPage(id = "page_main", userId = currentUserId)
-    saveDashboardWidgets(page, parseWidgetsJson(BuiltInCatalog.defaultDashboardWidgetsJson()))
-  }
-
-  fun showStatus(msg: String) {
+  // --- Call Voice Bridge ---
+  fun activateCallVoiceBridge(contactLabel: String = "Caller", instruction: String = "") {
+    val msg = CallAssistantManager.activateCallVoiceBridge(
+      context = appContext,
+      contactLabel = contactLabel.ifBlank { "Caller" },
+      instruction = instruction.ifBlank { "Answer politely and assist the caller on behalf of the user." },
+    )
     _statusBanner.value = msg
   }
 
-  fun showError(msg: String) {
-    _bannerError.value = msg
+  fun stopCallVoiceBridge() {
+    CallAssistantManager.stopCallVoiceBridge(appContext)
+    _statusBanner.value = "AI Call Voice Assistant stopped."
   }
 
-  fun saveImageAsArtifact(entry: GeneratedImageEntry, projectId: String = "") {
-    val stream = java.io.ByteArrayOutputStream()
-    entry.bitmap.compress(Bitmap.CompressFormat.PNG, 90, stream)
-    val b64 = android.util.Base64.encodeToString(stream.toByteArray(), android.util.Base64.NO_WRAP)
-    val html = """<!DOCTYPE html><html><body style="margin:0;background:#070916;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;color:#f1f5f9;font-family:sans-serif;padding:16px;"><img src="data:image/png;base64,$b64" style="max-width:100%;border-radius:16px;box-shadow:0 8px 32px rgba(0,0,0,0.6);"/><p style="margin-top:12px;opacity:0.85;">${entry.prompt}</p></body></html>"""
-    saveArtifact(
-      ArtifactItem(
-        userId = currentUserId,
-        title = entry.prompt.take(40).ifBlank { "Cosmic Visual" },
-        artifactType = ArtifactType.IMAGE.name,
-        language = "html",
-        content = html,
-        projectId = projectId,
+  // --- Floating Windows & App List ---
+  fun loadInstalledApps(): List<InstalledLauncherApp> = CosmicAppRuntime.loadInstalledLauncherApps(appContext)
+
+  fun toggleFloatingAppPin(app: InstalledLauncherApp) {
+    val existing = _pinnedFloatingWindows.value.firstOrNull { it.packageName == app.packageName }
+    _pinnedFloatingWindows.value = if (existing != null) {
+      CosmicAppRuntime.removePinnedWindow(appContext, existing.id)
+    } else {
+      CosmicAppRuntime.addPinnedWindow(
+        appContext,
+        FloatingWindowPin(
+          id = "pin_app_${app.packageName}",
+          title = app.label,
+          kind = FloatingWindowKind.INSTALLED_APP,
+          packageName = app.packageName,
+        ),
+      )
+    }
+  }
+
+  fun addFloatingWebPin(title: String, url: String) {
+    val resolvedUrl = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
+    _pinnedFloatingWindows.value = CosmicAppRuntime.addPinnedWindow(
+      appContext,
+      FloatingWindowPin(
+        id = "pin_web_${System.currentTimeMillis() % 100000}",
+        title = title.ifBlank { "Web Window" },
+        kind = FloatingWindowKind.WEB_APP,
+        url = resolvedUrl,
       ),
-      updateExistingVersion = false,
+    )
+    _statusBanner.value = "Added $title to Floating Windows"
+  }
+
+  fun removeFloatingPin(id: String) {
+    _pinnedFloatingWindows.value = CosmicAppRuntime.removePinnedWindow(appContext, id)
+  }
+
+  fun launchInstalledAppInWindow(packageName: String, label: String) {
+    val metrics = appContext.resources.displayMetrics
+    val width = (metrics.widthPixels * 0.82f).toInt().coerceAtLeast(360)
+    val height = (metrics.heightPixels * 0.62f).toInt().coerceAtLeast(420)
+    val left = ((metrics.widthPixels - width) / 2).coerceAtLeast(24)
+    val top = ((metrics.heightPixels - height) / 2).coerceAtLeast(80)
+    val bounds = android.graphics.Rect(left, top, left + width, top + height)
+    val ok = CosmicAppRuntime.launchAppInFloatingBounds(appContext, packageName, bounds)
+    _statusBanner.value = if (ok) "Launched $label in floating window" else "Could not open $label"
+  }
+
+  fun setFloatingAppsConnected(connected: Boolean) {
+    CosmicAppRuntime.setFloatingAppsConnected(appContext, connected)
+    _floatingAppsConnected.value = connected
+    _statusBanner.value = if (connected) "Floating Apps connector enabled" else "Floating Apps connector disabled"
+  }
+
+  // --- Routines, Safety Guard & Notification Reader ---
+  fun saveRoutine(routine: AutomationRoutine) {
+    repository.saveRoutine(routine)
+    _statusBanner.value = "Saved routine: ${routine.name}"
+  }
+
+  fun toggleRoutine(routineId: String) {
+    repository.toggleRoutineEnabled(routineId)
+  }
+
+  fun deleteRoutine(routineId: String) {
+    repository.deleteRoutine(routineId)
+  }
+
+  fun runRoutineNow(routine: AutomationRoutine) {
+    repository.markRoutineRan(routine.id)
+    routine.agentId.takeIf { it.isNotBlank() }?.let { selectAgent(it) }
+    sendMessage(routine.taskPrompt, speakResponse = true)
+    _statusBanner.value = "Auto-Pilot ran: ${routine.name}"
+  }
+
+  fun resolveSafetyConfirm(requestId: String, confirmed: Boolean) {
+    SensitiveActionGuard.resolve(requestId, confirmed)
+  }
+
+  fun sendNotificationQuickReply(key: String, replyText: String) {
+    NotificationReaderBridge.sendQuickReply(appContext, key, replyText)
+      .onSuccess { msg -> _statusBanner.value = msg }
+      .onFailure { err -> _bannerError.value = err.message ?: "Could not send quick reply" }
+  }
+
+  suspend fun suggestRepliesForNotification(item: CapturedNotification): List<String> =
+    NotificationReaderBridge.generateAiSmartReplies(
+      item = item,
+      provider = activeProvider(),
+      aiClient = aiClient,
+      context = appContext,
+    )
+
+  // --- Voice Modes (Single vs Always Wake-Word) & Barge-In ---
+  fun startVoiceWithMode(mode: VoiceListeningMode, toggleIfActive: Boolean = false) {
+    val cur = voiceEngine.state.value
+    if (cur.active && (toggleIfActive || cur.voiceMode == mode)) {
+      voiceEngine.stopVoiceSession()
+      runCatching { appContext.stopService(Intent(appContext, CosmicVoiceForegroundService::class.java)) }
+      _statusBanner.value = "Voice stopped"
+      return
+    }
+    if (mode == VoiceListeningMode.ALWAYS) {
+      val vIntent = Intent(appContext, CosmicVoiceForegroundService::class.java)
+      runCatching {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) appContext.startForegroundService(vIntent)
+        else appContext.startService(vIntent)
+      }
+    } else {
+      runCatching { appContext.stopService(Intent(appContext, CosmicVoiceForegroundService::class.java)) }
+    }
+
+    val active = activeAgent()
+    voiceEngine.startVoiceSession(
+      agents = agents.value,
+      activeAgent = active,
+      mode = mode,
+      continuous = (mode == VoiceListeningMode.ALWAYS),
+      requireWakeWord = (mode == VoiceListeningMode.ALWAYS),
+      onInterruptRequested = {
+        stopGeneration()
+        AccessibilityBridge.emergencyStop()
+      },
+    ) { transcript, _ ->
+      sendMessage(transcript, speakResponse = true)
+    }
+    val nick = active.wakeWord.ifBlank { active.name }
+    _statusBanner.value = if (mode == VoiceListeningMode.ALWAYS) {
+      "Always Voice ON — say \"$nick\" to talk"
+    } else {
+      "Single Voice listening..."
+    }
+  }
+
+  fun startVoiceChat(continuous: Boolean = true, toggleIfActive: Boolean = false) {
+    startVoiceWithMode(
+      mode = if (continuous) VoiceListeningMode.ALWAYS else VoiceListeningMode.SINGLE,
+      toggleIfActive = toggleIfActive,
     )
   }
 
-  fun runQuickAiTask(
-    systemPrompt: String,
-    userPrompt: String,
-    activity: AiActivityState = AiActivityState.THINKING,
-    speakResponse: Boolean = false,
-    onResult: (String) -> Unit,
-  ) {
-    viewModelScope.launch {
-      _aiActivity.value = activity
-      val agent = activeAgent()
-      val provider = providerForAgent(agent)
-      val res = runCatching {
-        aiClient.streamChatCompletion(
-          provider = provider,
-          modelOverride = agent.modelId,
-          systemPrompt = systemPrompt,
-          history = emptyList(),
-          userPrompt = userPrompt,
-          attachments = emptyList(),
-          thinkHarder = _thinkHarder.value,
-          onDelta = {},
-        )
-      }
-      res.onSuccess { out ->
-        _aiActivity.value = AiActivityState.COMPLETED
-        repository.incrementProviderUsage(provider.id, out.estimatedTokens, out.estimatedTokens * 0.000002)
-        if (speakResponse) voiceEngine.speakForAgent(out.text, agent)
-        onResult(out.text)
-      }.onFailure { err ->
-        _aiActivity.value = AiActivityState.ERROR
-        _bannerError.value = err.message ?: "AI task failed"
-      }
-    }
-  }
-
-  // --- Customization, Themes, Animations, Gallery & Icons ---
-  fun selectTheme(themeId: String) {
-    val pref = preferences.value ?: UserPreferences(userId = currentUserId)
-    viewModelScope.launch { repository.updatePreferences(pref.copy(activeThemeId = themeId)) }
-  }
-
-  fun saveCustomTheme(theme: CosmicThemeProfile, activate: Boolean = true) {
-    viewModelScope.launch {
-      repository.saveTheme(theme.copy(userId = currentUserId, builtIn = false))
-        .onSuccess { id ->
-          if (activate) selectTheme(id)
-          _statusBanner.value = "Theme ${theme.name} saved"
-        }
-        .onFailure { _bannerError.value = it.message }
-    }
-  }
-
-  fun deleteTheme(themeId: String) {
-    viewModelScope.launch {
-      repository.deleteTheme(themeId)
-      if (preferences.value?.activeThemeId == themeId) selectTheme("theme_cosmic")
-    }
-  }
-
-  fun updatePreferences(transform: (UserPreferences) -> UserPreferences) {
-    val current = preferences.value ?: UserPreferences(userId = currentUserId)
-    viewModelScope.launch {
-      repository.updatePreferences(transform(current))
-    }
-  }
-
-  fun applyLauncherIcon(styleKey: String) {
-    LauncherIconManager.applyIconStyle(appContext, styleKey)
-    updatePreferences { it.copy(launcherIconStyle = styleKey) }
-    _statusBanner.value = "Launcher icon updated to $styleKey"
-  }
-
-  fun toggleConnector(connector: ConnectorState, connected: Boolean, status: String) {
-    viewModelScope.launch {
-      repository.saveConnector(connector.copy(connected = connected, lastStatus = status))
-    }
-  }
-
-  // --- Voice Activation ---
-  fun startVoiceChat(continuous: Boolean = true) {
-    voiceEngine.startVoiceSession(agents.value, continuous) { transcript, matchedAgentId ->
-      if (matchedAgentId != null) {
-        selectAgent(matchedAgentId)
-      }
-      sendMessage(transcript, speakResponse = true)
-    }
-  }
-
-  fun parseWidgetsJson(json: String): List<DashboardWidgetItem> = runCatching {
-    val arr = JSONArray(json)
-    (0 until arr.length()).map { i ->
-      val o = arr.getJSONObject(i)
-      DashboardWidgetItem(
-        id = o.optString("id", "w_$i"),
-        type = o.optString("type", "AGENTS"),
-        title = o.optString("title", "Widget"),
-        subtitle = o.optString("subtitle", ""),
-        spanCols = o.optInt("spanCols", 2),
-        targetId = o.optString("targetId", ""),
-        url = o.optString("url", ""),
-      )
-    }
-  }.getOrDefault(emptyList())
-
-  private fun serializeWidgetsJson(list: List<DashboardWidgetItem>): String {
-    val arr = JSONArray()
-    list.forEach { w ->
-      arr.put(
-        JSONObject().apply {
-          put("id", w.id)
-          put("type", w.type)
-          put("title", w.title)
-          put("subtitle", w.subtitle)
-          put("spanCols", w.spanCols)
-          put("targetId", w.targetId)
-          put("url", w.url)
-        },
-      )
-    }
-    return arr.toString()
-  }
-
   override fun onCleared() {
-    voiceEngine.shutdown()
+    if (!OverlayStateBridge.isRunning.value) {
+      voiceEngine.shutdown()
+    }
     super.onCleared()
   }
 
   companion object {
-    private const val TAG = "CosmicViewModel"
-
-    fun provideFactory(app: Application, currentUserId: String): ViewModelProvider.Factory =
-      viewModelFactory {
-        initializer {
-          val dbId = app.getString(R.string.firestore_database_id)
-          val db = FirebaseFirestore.getInstance(dbId)
-          CosmicViewModel(
-            appContext = app.applicationContext,
-            repository = CosmicRepository(db),
-            keyVault = SecureKeyVault(app.applicationContext),
-            currentUserId = currentUserId,
-          )
-        }
+    fun provideFactory(app: Application): ViewModelProvider.Factory = viewModelFactory {
+      initializer {
+        CosmicViewModel(
+          appContext = app.applicationContext,
+          repository = LocalCosmicRepository(app.applicationContext),
+          keyVault = SecureKeyVault(app.applicationContext),
+        )
       }
+    }
   }
 }

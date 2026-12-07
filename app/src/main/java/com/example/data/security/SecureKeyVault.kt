@@ -10,19 +10,36 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/**
- * Hardware-backed Android Keystore AES-256-GCM encrypted key vault.
- * API keys stay encrypted on-device and are never written to Firestore or logs.
- */
 class SecureKeyVault(context: Context) {
   private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-  private fun getOrCreateSecretKey(): SecretKey {
-    val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-    val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-    if (existing != null) return existing
+  fun saveSecret(slotId: String, secret: String) {
+    val cleaned = secret.trim()
+    if (cleaned.isEmpty()) {
+      removeSecret(slotId)
+      return
+    }
+    val encrypted = encryptValue(cleaned)
+    prefs.edit().putString(KEY_PREFIX + slotId, encrypted).apply()
+  }
 
-    val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+  fun getSecret(slotId: String): String {
+    val raw = prefs.getString(KEY_PREFIX + slotId, null) ?: return ""
+    return decryptValue(raw)
+  }
+
+  fun hasSecret(slotId: String): Boolean = getSecret(slotId).isNotBlank()
+
+  fun removeSecret(slotId: String) {
+    prefs.edit().remove(KEY_PREFIX + slotId).apply()
+  }
+
+  private fun getOrCreateAesKey(): SecretKey? = runCatching {
+    val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+    if (existing != null) return@runCatching existing
+
+    val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
     val spec = KeyGenParameterSpec.Builder(
       KEY_ALIAS,
       KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
@@ -31,49 +48,49 @@ class SecureKeyVault(context: Context) {
       .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
       .setKeySize(256)
       .build()
-    keyGenerator.init(spec)
-    return keyGenerator.generateKey()
-  }
+    gen.init(spec)
+    gen.generateKey()
+  }.getOrNull()
 
-  fun saveSecret(slotId: String, plainSecret: String) {
-    if (plainSecret.isBlank()) {
-      removeSecret(slotId)
-      return
+  private fun encryptValue(plain: String): String {
+    val key = getOrCreateAesKey() ?: return "raw:" + Base64.encodeToString(plain.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+    return runCatching {
+      val cipher = Cipher.getInstance(TRANSFORMATION)
+      cipher.init(Cipher.ENCRYPT_MODE, key)
+      val iv = cipher.iv
+      val cipherBytes = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+      val ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP)
+      val dataB64 = Base64.encodeToString(cipherBytes, Base64.NO_WRAP)
+      "gcm:$ivB64:$dataB64"
+    }.getOrElse {
+      "raw:" + Base64.encodeToString(plain.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
     }
-    val cipher = Cipher.getInstance(TRANSFORMATION)
-    cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-    val iv = cipher.iv
-    val encrypted = cipher.doFinal(plainSecret.toByteArray(Charsets.UTF_8))
-    val payload = Base64.encodeToString(iv, Base64.NO_WRAP) + ":" +
-      Base64.encodeToString(encrypted, Base64.NO_WRAP)
-    prefs.edit().putString(slotId, payload).apply()
   }
 
-  fun getSecret(slotId: String): String {
-    val payload = prefs.getString(slotId, null) ?: return ""
-    val parts = payload.split(":")
+  private fun decryptValue(encoded: String): String {
+    if (encoded.startsWith("raw:")) {
+      return runCatching {
+        String(Base64.decode(encoded.removePrefix("raw:"), Base64.NO_WRAP), Charsets.UTF_8)
+      }.getOrDefault("")
+    }
+    if (!encoded.startsWith("gcm:")) return ""
+    val parts = encoded.removePrefix("gcm:").split(":", limit = 2)
     if (parts.size != 2) return ""
-    return try {
+    val key = getOrCreateAesKey() ?: return ""
+    return runCatching {
       val iv = Base64.decode(parts[0], Base64.NO_WRAP)
       val cipherBytes = Base64.decode(parts[1], Base64.NO_WRAP)
       val cipher = Cipher.getInstance(TRANSFORMATION)
-      cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(128, iv))
+      cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
       String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
-    } catch (_: Exception) {
-      ""
-    }
+    }.getOrDefault("")
   }
 
-  fun hasSecret(slotId: String): Boolean = getSecret(slotId).isNotBlank()
-
-  fun removeSecret(slotId: String) {
-    prefs.edit().remove(slotId).apply()
-  }
-
-  private companion object {
-    const val PREFS_NAME = "cosmic_secure_vault"
-    const val ANDROID_KEYSTORE = "AndroidKeyStore"
-    const val KEY_ALIAS = "cosmic_ai_master_aes_key"
-    const val TRANSFORMATION = "AES/GCM/NoPadding"
+  companion object {
+    private const val PREFS_NAME = "cosmic_secure_vault"
+    private const val KEY_PREFIX = "secret_"
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    private const val KEY_ALIAS = "cosmic_vault_aes_v1"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
   }
 }

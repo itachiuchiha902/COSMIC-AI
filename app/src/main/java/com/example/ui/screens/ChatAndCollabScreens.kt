@@ -1,67 +1,59 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.GroupWork
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -74,12 +66,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -91,7 +81,6 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -99,221 +88,167 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.example.R
-import com.example.data.model.AiActivityState
-import com.example.data.model.AnimationPreset
-import com.example.data.model.ArtifactItem
-import com.example.data.model.ArtifactType
+import com.example.ai.OfflineAssistantEngine
 import com.example.data.model.ChatMessage
-import com.example.data.model.ChatMode
 import com.example.data.model.MessageRole
+import com.example.data.model.VoiceListeningMode
+import com.example.data.model.WorkspaceDrawerDest
+import com.example.files.ExportFileFormat
 import com.example.ui.CosmicViewModel
-import com.example.ui.WorkspaceDrawerDest
-import com.example.ui.components.JarvisWorkingHud
-import com.example.ui.components.MarkdownRichContent
 import com.example.ui.theme.LocalCosmicTheme
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatRootWorkspace(
-  viewModel: CosmicViewModel,
-  onOpenProviderSetup: () -> Unit,
-) {
-  val dest by viewModel.workspaceDest.collectAsStateWithLifecycle()
-  val chats by viewModel.chats.collectAsStateWithLifecycle()
-  val projects by viewModel.projects.collectAsStateWithLifecycle()
-  val activeChatId by viewModel.activeChatId.collectAsStateWithLifecycle()
-  val activeProjectId by viewModel.activeProjectId.collectAsStateWithLifecycle()
+fun ChatRootWorkspace(viewModel: CosmicViewModel) {
+  val tokens = LocalCosmicTheme.current
+  val drawerDest by viewModel.activeDrawerDest.collectAsStateWithLifecycle()
+  val sessions by viewModel.sessions.collectAsStateWithLifecycle()
+  val prefs by viewModel.preferences.collectAsStateWithLifecycle()
   val drawerState = rememberDrawerState(DrawerValue.Closed)
   val scope = rememberCoroutineScope()
-  var chatSearchQuery by remember { mutableStateOf("") }
 
-  BackHandler(enabled = drawerState.isOpen || dest != WorkspaceDrawerDest.CHAT) {
-    if (drawerState.isOpen) {
-      scope.launch { drawerState.close() }
-    } else {
-      viewModel.navigateWorkspace(WorkspaceDrawerDest.CHAT)
-    }
+  BackHandler(enabled = drawerDest != WorkspaceDrawerDest.CHAT) {
+    viewModel.navigateWorkspace(WorkspaceDrawerDest.CHAT)
   }
 
   ModalNavigationDrawer(
     drawerState = drawerState,
     drawerContent = {
-      ModalDrawerSheet(
-        modifier = Modifier.width(308.dp),
-        drawerContainerColor = LocalCosmicTheme.current.surface,
-        drawerContentColor = LocalCosmicTheme.current.text,
-      ) {
-        val tokens = LocalCosmicTheme.current
-        Column(
-          modifier = Modifier
-            .fillMaxHeight()
-            .padding(14.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+      ModalDrawerSheet(drawerContainerColor = tokens.surface) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text("COSMIC Workspace", style = MaterialTheme.typography.titleLarge, color = tokens.text)
+          Spacer(Modifier.height(4.dp))
+
+          NavigationDrawerItem(
+            label = { Text("Normal Chat & Tasks") },
+            selected = drawerDest == WorkspaceDrawerDest.CHAT,
+            icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
+            onClick = {
+              viewModel.navigateWorkspace(WorkspaceDrawerDest.CHAT)
+              scope.launch { drawerState.close() }
+            },
+          )
+          NavigationDrawerItem(
+            label = { Text("Agents (${viewModel.agents.collectAsStateWithLifecycle().value.size})") },
+            selected = drawerDest == WorkspaceDrawerDest.AGENTS,
+            icon = { Icon(Icons.Default.SmartToy, contentDescription = null) },
+            onClick = {
+              viewModel.navigateWorkspace(WorkspaceDrawerDest.AGENTS)
+              scope.launch { drawerState.close() }
+            },
+          )
+          NavigationDrawerItem(
+            label = { Text("Project Workspaces") },
+            selected = drawerDest == WorkspaceDrawerDest.PROJECTS,
+            icon = { Icon(Icons.Default.Folder, contentDescription = null) },
+            onClick = {
+              viewModel.navigateWorkspace(WorkspaceDrawerDest.PROJECTS)
+              scope.launch { drawerState.close() }
+            },
+          )
+          NavigationDrawerItem(
+            label = { Text("Skills") },
+            selected = drawerDest == WorkspaceDrawerDest.SKILLS,
+            icon = { Icon(Icons.Default.Build, contentDescription = null) },
+            onClick = {
+              viewModel.navigateWorkspace(WorkspaceDrawerDest.SKILLS)
+              scope.launch { drawerState.close() }
+            },
+          )
+          NavigationDrawerItem(
+            label = { Text("Auto-Pilot Routines (${viewModel.routines.collectAsStateWithLifecycle().value.count { it.enabled }})") },
+            selected = drawerDest == WorkspaceDrawerDest.ROUTINES,
+            icon = { Icon(Icons.Default.Schedule, contentDescription = null) },
+            onClick = {
+              viewModel.navigateWorkspace(WorkspaceDrawerDest.ROUTINES)
+              scope.launch { drawerState.close() }
+            },
+          )
+          NavigationDrawerItem(
+            label = { Text("Auto-Pilot Routines (${viewModel.routines.collectAsStateWithLifecycle().value.count { it.enabled }})") },
+            selected = drawerDest == WorkspaceDrawerDest.ROUTINES,
+            icon = { Icon(Icons.Default.Schedule, contentDescription = null) },
+            onClick = {
+              viewModel.navigateWorkspace(WorkspaceDrawerDest.ROUTINES)
+              scope.launch { drawerState.close() }
+            },
+          )
+          NavigationDrawerItem(
+            label = { Text("Files & Exports") },
+            selected = drawerDest == WorkspaceDrawerDest.FILES,
+            icon = { Icon(Icons.Default.Description, contentDescription = null) },
+            onClick = {
+              viewModel.navigateWorkspace(WorkspaceDrawerDest.FILES)
+              scope.launch { drawerState.close() }
+            },
+          )
+          NavigationDrawerItem(
+            label = { Text("Multi-Agent Collab") },
+            selected = drawerDest == WorkspaceDrawerDest.COLLAB,
+            icon = { Icon(Icons.Default.GroupWork, contentDescription = null) },
+            onClick = {
+              viewModel.navigateWorkspace(WorkspaceDrawerDest.COLLAB)
+              scope.launch { drawerState.close() }
+            },
+          )
+
+          HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = tokens.border)
+
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-              Image(
-                painter = painterResource(id = R.drawable.img_jarvis_core),
-                contentDescription = null,
-                modifier = Modifier
-                  .size(34.dp)
-                  .clip(CircleShape),
-                contentScale = ContentScale.Crop,
-              )
-              Text("COSMIC WORKSPACE", style = MaterialTheme.typography.titleMedium, color = tokens.primary)
-            }
-            IconButton(onClick = { scope.launch { drawerState.close() } }) {
-              Icon(Icons.Default.Close, contentDescription = "Close sidebar", tint = tokens.icon)
-            }
-          }
-
-          Button(
-            onClick = {
-              viewModel.startNewChat(ChatMode.STANDARD)
+            Text("Chat History", style = MaterialTheme.typography.labelLarge, color = tokens.icon)
+            IconButton(onClick = {
+              viewModel.createNewSession()
               scope.launch { drawerState.close() }
-            },
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("sidebar_new_chat_button"),
-          ) {
-            Icon(Icons.Default.Add, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("New Chat")
+            }) {
+              Icon(Icons.Default.Add, contentDescription = "New Chat", tint = tokens.primary)
+            }
           }
 
-          OutlinedTextField(
-            value = chatSearchQuery,
-            onValueChange = { chatSearchQuery = it },
-            placeholder = { Text("Search chats...") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            singleLine = true,
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("sidebar_chat_search"),
-          )
-
-          LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            item {
-              Text("TOOLS & MODES", style = MaterialTheme.typography.labelSmall, color = tokens.icon)
-            }
-            val menuItems = listOf(
-              WorkspaceDrawerDest.CHAT to Icons.Default.AutoAwesome,
-              WorkspaceDrawerDest.COLLAB to Icons.Default.Groups,
-              WorkspaceDrawerDest.PROJECTS to Icons.Default.Folder,
-              WorkspaceDrawerDest.AGENTS to Icons.Default.SmartToy,
-              WorkspaceDrawerDest.SKILLS to Icons.Default.Bolt,
-              WorkspaceDrawerDest.ARTIFACTS to Icons.Default.Code,
-              WorkspaceDrawerDest.IMAGE_GEN to Icons.Default.Image,
-              WorkspaceDrawerDest.FILES to Icons.Default.Description,
-              WorkspaceDrawerDest.CONNECTORS to Icons.Default.Extension,
-              WorkspaceDrawerDest.KNOWLEDGE to Icons.Default.LibraryBooks,
-              WorkspaceDrawerDest.BROWSER to Icons.Default.Public,
-            )
-            items(menuItems) { (itemDest, icon) ->
-              NavigationDrawerItem(
-                selected = dest == itemDest,
-                onClick = {
-                  viewModel.navigateWorkspace(itemDest)
-                  scope.launch { drawerState.close() }
-                },
-                icon = { Icon(icon, contentDescription = null) },
-                label = { Text(itemDest.label) },
-                modifier = Modifier.testTag("drawer_item_${itemDest.name.lowercase()}"),
-              )
-            }
-
-            if (projects.isNotEmpty()) {
-              item {
-                Spacer(Modifier.height(6.dp))
-                HorizontalDivider(color = tokens.border)
-                Spacer(Modifier.height(6.dp))
-                Text("PROJECT CHATS", style = MaterialTheme.typography.labelSmall, color = tokens.icon)
-              }
-              items(projects.take(6)) { proj ->
-                NavigationDrawerItem(
-                  selected = activeProjectId == proj.id && dest == WorkspaceDrawerDest.CHAT,
-                  onClick = {
-                    viewModel.openProjectChat(proj)
+          LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(sessions, key = { it.id }) { s ->
+              val isCurrent = s.id == prefs.activeSessionId
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .background(
+                    if (isCurrent) tokens.primary.copy(alpha = 0.14f) else Color.Transparent,
+                    RoundedCornerShape(10.dp),
+                  )
+                  .clickable {
+                    viewModel.selectSession(s.id)
                     scope.launch { drawerState.close() }
-                  },
-                  icon = { Icon(Icons.Default.Folder, contentDescription = null, tint = tokens.secondary) },
-                  label = { Text(proj.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                )
-              }
-            }
-
-            val filteredChats = chats.filter {
-              chatSearchQuery.isBlank() ||
-                it.title.contains(chatSearchQuery, ignoreCase = true) ||
-                it.lastMessagePreview.contains(chatSearchQuery, ignoreCase = true)
-            }
-            if (filteredChats.isNotEmpty()) {
-              item {
-                Spacer(Modifier.height(6.dp))
-                HorizontalDivider(color = tokens.border)
-                Spacer(Modifier.height(6.dp))
-                Text("RECENT CHATS (${filteredChats.size})", style = MaterialTheme.typography.labelSmall, color = tokens.icon)
-              }
-              items(filteredChats, key = { it.id }) { session ->
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                      if (session.id == activeChatId) tokens.primary.copy(alpha = 0.16f)
-                      else tokens.card.copy(alpha = 0.45f),
-                    )
-                    .clickable {
-                      viewModel.selectChat(session.id)
-                      scope.launch { drawerState.close() }
-                    }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                      text = session.title,
-                      style = MaterialTheme.typography.bodyMedium,
-                      color = tokens.text,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                    if (session.lastMessagePreview.isNotBlank()) {
-                      Text(
-                        text = session.lastMessagePreview,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.icon,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                    }
                   }
-                  IconButton(onClick = { viewModel.deleteChat(session.id) }) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete chat", tint = tokens.icon, modifier = Modifier.size(18.dp))
+                  .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  s.title,
+                  color = tokens.text,
+                  style = MaterialTheme.typography.bodyMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                if (sessions.size > 1) {
+                  IconButton(
+                    onClick = { viewModel.deleteSession(s.id) },
+                    modifier = Modifier.size(30.dp),
+                  ) {
+                    Icon(Icons.Default.Delete, contentDescription = "Delete chat", tint = tokens.icon, modifier = Modifier.size(16.dp))
                   }
                 }
               }
@@ -323,41 +258,54 @@ fun ChatRootWorkspace(
       }
     },
   ) {
-    val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
-    when (dest) {
-      WorkspaceDrawerDest.CHAT -> ChatConversationScreen(viewModel = viewModel, onOpenDrawer = openDrawer)
-      WorkspaceDrawerDest.COLLAB -> CollabChatScreen(viewModel = viewModel, onOpenDrawer = openDrawer)
-      WorkspaceDrawerDest.AGENTS -> AgentManagerScreen(viewModel = viewModel, onOpenDrawer = openDrawer, onOpenProviderSetup = onOpenProviderSetup)
-      WorkspaceDrawerDest.PROJECTS -> ProjectsScreen(viewModel = viewModel, onOpenDrawer = openDrawer)
-      WorkspaceDrawerDest.SKILLS -> SkillsScreen(viewModel = viewModel, onOpenDrawer = openDrawer)
-      WorkspaceDrawerDest.ARTIFACTS -> ArtifactWorkspaceScreen(viewModel = viewModel, onOpenDrawer = openDrawer)
-      WorkspaceDrawerDest.IMAGE_GEN -> ImageStudioScreen(viewModel = viewModel, onOpenDrawer = openDrawer)
-      WorkspaceDrawerDest.FILES -> FileStudioScreen(viewModel = viewModel, onOpenDrawer = openDrawer)
-      WorkspaceDrawerDest.CONNECTORS -> ConnectorsScreen(viewModel = viewModel, onOpenDrawer = openDrawer)
-      WorkspaceDrawerDest.KNOWLEDGE -> KnowledgeBaseScreen(viewModel = viewModel, onOpenDrawer = openDrawer)
-      WorkspaceDrawerDest.BROWSER -> CosmicBrowserScreen(viewModel = viewModel, onOpenDrawer = openDrawer)
+    when (drawerDest) {
+      WorkspaceDrawerDest.CHAT -> ChatConversationScreen(
+        viewModel = viewModel,
+        onOpenDrawer = { scope.launch { drawerState.open() } },
+      )
+      WorkspaceDrawerDest.AGENTS -> AgentsDirectoryScreen(
+        viewModel = viewModel,
+        onOpenDrawer = { scope.launch { drawerState.open() } },
+      )
+      WorkspaceDrawerDest.PROJECTS -> ProjectsDirectoryScreen(
+        viewModel = viewModel,
+        onOpenDrawer = { scope.launch { drawerState.open() } },
+      )
+      WorkspaceDrawerDest.SKILLS -> SkillsDirectoryScreen(
+        viewModel = viewModel,
+        onOpenDrawer = { scope.launch { drawerState.open() } },
+      )
+      WorkspaceDrawerDest.ROUTINES -> RoutinesWorkspaceScreen(
+        viewModel = viewModel,
+        onOpenDrawer = { scope.launch { drawerState.open() } },
+      )
+      WorkspaceDrawerDest.FILES -> FilesVaultScreen(
+        viewModel = viewModel,
+        onOpenDrawer = { scope.launch { drawerState.open() } },
+      )
+      WorkspaceDrawerDest.COLLAB -> MultiAgentCollabScreen(
+        viewModel = viewModel,
+        onOpenDrawer = { scope.launch { drawerState.open() } },
+      )
     }
   }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatConversationScreen(
   viewModel: CosmicViewModel,
   onOpenDrawer: () -> Unit,
 ) {
-  val tokens = LocalCosmicTheme.current
   val context = LocalContext.current
-  val clipboard = LocalClipboardManager.current
-  val agents by viewModel.agents.collectAsStateWithLifecycle()
-  val messages by viewModel.activeMessages.collectAsStateWithLifecycle()
-  val streaming by viewModel.streamingContent.collectAsStateWithLifecycle()
-  val activity by viewModel.aiActivity.collectAsStateWithLifecycle()
-  val thinkHarder by viewModel.thinkHarder.collectAsStateWithLifecycle()
-  val pendingAttachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
+  val tokens = LocalCosmicTheme.current
   val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+  val agents by viewModel.agents.collectAsStateWithLifecycle()
   val projects by viewModel.projects.collectAsStateWithLifecycle()
-  val activeProjectId by viewModel.activeProjectId.collectAsStateWithLifecycle()
+  val messages by viewModel.currentMessages.collectAsStateWithLifecycle()
+  val streaming by viewModel.streamingText.collectAsStateWithLifecycle()
+  val attachments by viewModel.pendingAttachments.collectAsStateWithLifecycle()
+  val thinkHarder by viewModel.thinkHarder.collectAsStateWithLifecycle()
   val voiceState by viewModel.voiceEngine.state.collectAsStateWithLifecycle()
 
   var inputText by remember { mutableStateOf("") }
@@ -366,9 +314,12 @@ fun ChatConversationScreen(
   var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
   var editingDraft by remember { mutableStateOf("") }
   var showVoiceSheet by remember { mutableStateOf(false) }
+  var showNotificationsDialog by remember { mutableStateOf(false) }
+  val notifications by viewModel.notifications.collectAsStateWithLifecycle()
+  val isOnline = remember(messages.size) { OfflineAssistantEngine.isNetworkAvailable(context) }
 
-  val activeAgent = remember(agents, prefs) { viewModel.activeAgent() }
-  val activeProject = remember(projects, activeProjectId) { projects.firstOrNull { it.id == activeProjectId } }
+  val activeAgent = remember(agents, prefs.activeAgentId) { viewModel.activeAgent() }
+  val activeProject = remember(projects, prefs.activeProjectId) { projects.firstOrNull { it.id == prefs.activeProjectId } }
   val listState = rememberLazyListState()
 
   val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -386,66 +337,79 @@ fun ChatConversationScreen(
     }
   }
 
-  LaunchedEffect(messages.size, streaming) {
-    if (messages.isNotEmpty()) {
+  LaunchedEffect(messages.size) {
+    if (messages.isNotEmpty() && !listState.isScrollInProgress) {
       listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
     }
   }
 
-  Box(modifier = Modifier.fillMaxSize()) {
-    val chatBg = prefs?.chatBackgroundUri.orEmpty()
-    if (chatBg.isNotBlank()) {
+  val filteredMessages = remember(messages, inChatSearch) {
+    if (inChatSearch.isBlank()) messages
+    else messages.filter { it.text.contains(inChatSearch, ignoreCase = true) }
+  }
+
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(tokens.background),
+  ) {
+    if (prefs.chatBackgroundUri.isNotBlank()) {
       AsyncImage(
-        model = ImageRequest.Builder(context).data(chatBg).build(),
+        model = ImageRequest.Builder(context).data(prefs.chatBackgroundUri).build(),
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = Modifier
           .fillMaxSize()
-          .alpha(0.28f),
+          .alpha(0.24f),
       )
     }
 
     Scaffold(
-      containerColor = androidx.compose.ui.graphics.Color.Transparent,
+      containerColor = Color.Transparent,
       topBar = {
         TopAppBar(
-          colors = TopAppBarDefaults.topAppBarColors(containerColor = tokens.surface.copy(alpha = 0.88f)),
+          colors = TopAppBarDefaults.topAppBarColors(containerColor = tokens.surface.copy(alpha = 0.92f)),
           navigationIcon = {
-            IconButton(
-              onClick = onOpenDrawer,
-              modifier = Modifier.testTag("chat_menu_button"),
-            ) {
-              Icon(Icons.Default.Menu, contentDescription = "Open workspace sidebar", tint = tokens.text)
+            IconButton(onClick = onOpenDrawer, modifier = Modifier.testTag("chat_menu_button")) {
+              Icon(Icons.Default.Menu, contentDescription = "Open workspace drawer", tint = tokens.text)
             }
           },
           title = {
             Column {
               Text(
-                text = activeProject?.name ?: activeAgent.name,
+                activeProject?.name ?: activeAgent.name,
                 style = MaterialTheme.typography.titleMedium,
                 color = tokens.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
               Text(
-                text = "${activeAgent.modelId} • ${if (thinkHarder) "Think Harder ON" else "Standard"}",
+                "${activeAgent.name} • ${
+                  when {
+                    thinkHarder -> "Think Harder ON"
+                    !isOnline -> "Offline Chat + Tasks Ready"
+                    else -> "Tasks + Chat Ready"
+                  }
+                }",
                 style = MaterialTheme.typography.labelSmall,
                 color = tokens.primary,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
           },
           actions = {
-            IconButton(
-              onClick = { showSearchBar = !showSearchBar },
-              modifier = Modifier.testTag("chat_search_toggle"),
-            ) {
-              Icon(Icons.Default.Search, contentDescription = "Search conversation", tint = tokens.icon)
+            IconButton(onClick = { showNotificationsDialog = true }, modifier = Modifier.testTag("chat_notifications_button")) {
+              Icon(
+                Icons.Default.Notifications,
+                contentDescription = "Notifications inbox",
+                tint = if (notifications.isNotEmpty()) tokens.tertiary else tokens.icon,
+              )
             }
-            IconButton(
-              onClick = { viewModel.toggleThinkHarder() },
-              modifier = Modifier.testTag("think_harder_toggle"),
-            ) {
+            IconButton(onClick = { showSearchBar = !showSearchBar }, modifier = Modifier.testTag("chat_search_toggle")) {
+              Icon(Icons.Default.Search, contentDescription = "Search messages", tint = tokens.icon)
+            }
+            IconButton(onClick = { viewModel.toggleThinkHarder() }, modifier = Modifier.testTag("think_harder_toggle")) {
               Icon(
                 Icons.Default.Psychology,
                 contentDescription = "Toggle Think Harder",
@@ -457,7 +421,9 @@ fun ChatConversationScreen(
                 val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                 if (hasMic) {
                   showVoiceSheet = true
-                  viewModel.startVoiceChat(continuous = true)
+                  if (!voiceState.active) {
+                    viewModel.startVoiceWithMode(VoiceListeningMode.SINGLE)
+                  }
                 } else {
                   micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
@@ -473,233 +439,187 @@ fun ChatConversationScreen(
           },
         )
       },
+      bottomBar = {
+        Surface(
+          color = tokens.surface.copy(alpha = 0.96f),
+          tonalElevation = 4.dp,
+          modifier = Modifier
+            .fillMaxWidth()
+            .imePadding(),
+        ) {
+          Column(modifier = Modifier.fillMaxWidth()) {
+            if (attachments.isNotEmpty()) {
+              FlowRow(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                attachments.forEach { att ->
+                  AssistChip(
+                    onClick = { viewModel.removePendingAttachment(att.id) },
+                    label = { Text("${att.displayName.take(18)} ✕", maxLines = 1) },
+                  )
+                }
+              }
+            }
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              IconButton(
+                onClick = { mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+                modifier = Modifier.testTag("attach_media_button"),
+              ) {
+                Icon(Icons.Default.Image, contentDescription = "Attach image", tint = tokens.icon)
+              }
+              IconButton(
+                onClick = { filePicker.launch(arrayOf("*/*")) },
+                modifier = Modifier.testTag("attach_file_button"),
+              ) {
+                Icon(Icons.Default.AttachFile, contentDescription = "Attach file", tint = tokens.icon)
+              }
+              OutlinedTextField(
+                value = inputText,
+                onValueChange = { inputText = it },
+                placeholder = {
+                  Text(
+                    "Ask ${activeAgent.name} or run task...",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                },
+                maxLines = 4,
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("chat_prompt_input"),
+              )
+              if (streaming != null) {
+                IconButton(onClick = { viewModel.stopGeneration() }) {
+                  Icon(Icons.Default.Stop, contentDescription = "Stop generating", tint = tokens.quaternary)
+                }
+              } else {
+                IconButton(
+                  onClick = {
+                    val prompt = inputText
+                    inputText = ""
+                    viewModel.sendMessage(prompt)
+                  },
+                  modifier = Modifier.testTag("send_chat_button"),
+                ) {
+                  Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = tokens.primary)
+                }
+              }
+            }
+          }
+        }
+      },
     ) { innerPadding ->
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(innerPadding)
-          .padding(horizontal = 12.dp),
+          .padding(innerPadding),
       ) {
-        AnimatedVisibility(visible = showSearchBar) {
+        if (showSearchBar) {
           OutlinedTextField(
             value = inChatSearch,
             onValueChange = { inChatSearch = it },
-            placeholder = { Text("Filter messages in this chat...") },
+            placeholder = { Text("Search messages...") },
             singleLine = true,
-            trailingIcon = {
-              IconButton(onClick = { inChatSearch = ""; showSearchBar = false }) {
-                Icon(Icons.Default.Close, contentDescription = "Clear search")
-              }
-            },
             modifier = Modifier
               .fillMaxWidth()
-              .padding(vertical = 6.dp),
+              .padding(horizontal = 12.dp, vertical = 6.dp),
           )
-        }
-
-        // Agent selector chips (address or switch active agent instantly)
-        LazyRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          contentPadding = PaddingValues(vertical = 6.dp),
-        ) {
-          items(agents, key = { it.id }) { agent ->
-            FilterChip(
-              selected = agent.id == activeAgent.id,
-              onClick = { viewModel.selectAgent(agent.id) },
-              label = { Text(agent.name) },
-              leadingIcon = {
-                Icon(Icons.Default.SmartToy, contentDescription = null, modifier = Modifier.size(16.dp))
-              },
-              modifier = Modifier.testTag("agent_chip_${agent.id}"),
-            )
-          }
-        }
-
-        val preset = AnimationPreset.safeValueOf(prefs?.animationPreset ?: AnimationPreset.COSMIC.name)
-        JarvisWorkingHud(
-          activity = activity,
-          preset = preset,
-          speed = (prefs?.animationSpeed ?: 1.0).toFloat(),
-          intensity = (prefs?.animationIntensity ?: 1.0).toFloat(),
-          customMediaUri = prefs?.customAnimationUri.orEmpty(),
-          statusDetail = "${activeAgent.name} (${activeAgent.modelId}) processing...",
-          onStop = { viewModel.stopGeneration() },
-          modifier = Modifier.padding(bottom = 6.dp),
-        )
-
-        val visibleMessages = remember(messages, inChatSearch) {
-          if (inChatSearch.isBlank()) messages
-          else messages.filter { it.content.contains(inChatSearch, ignoreCase = true) || it.senderName.contains(inChatSearch, ignoreCase = true) }
         }
 
         LazyColumn(
           state = listState,
           modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth(),
+            .fillMaxWidth()
+            .weight(1f),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
-          contentPadding = PaddingValues(vertical = 8.dp),
         ) {
-          if (visibleMessages.isEmpty() && streaming == null) {
-            item {
-              Card(
-                colors = CardDefaults.cardColors(containerColor = tokens.card.copy(alpha = 0.85f)),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .border(1.dp, tokens.border, RoundedCornerShape(22.dp)),
-              ) {
-                Column(
-                  modifier = Modifier.padding(20.dp),
-                  verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  Text(
-                    text = "Speak or type to ${activeAgent.name}",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = tokens.primary,
-                  )
-                  Text(
-                    text = "Tip: Address any agent directly like '@Friday analyze this CSV' or '@Alfred design a React dashboard artifact'.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.text,
-                  )
-                  LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val starters = listOf(
-                      "Build an interactive HTML cosmic solar-system simulator",
-                      "Compare Kotlin Coroutines vs RxJava in a Markdown table",
-                      "@Friday derive the quadratic formula with math steps",
-                    )
-                    items(starters) { starter ->
-                      AssistChip(
-                        onClick = { viewModel.sendMessage(starter) },
-                        label = { Text(starter.take(36) + if (starter.length > 36) "..." else "") },
-                      )
-                    }
-                  }
-                }
-              }
-            }
-          }
-
-          items(visibleMessages, key = { it.id }) { msg ->
-            val isUser = msg.resolvedRole() == MessageRole.USER
-            Box(modifier = Modifier.fillMaxWidth()) {
+          items(filteredMessages, key = { it.id }) { msg ->
+            val isUser = msg.role == MessageRole.USER
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+            ) {
               Card(
                 colors = CardDefaults.cardColors(
-                  containerColor = if (isUser) tokens.primary.copy(alpha = 0.18f) else tokens.card.copy(alpha = 0.92f),
+                  containerColor = when {
+                    isUser -> tokens.primary.copy(alpha = 0.20f)
+                    msg.isTaskLog -> tokens.secondary.copy(alpha = 0.18f)
+                    else -> tokens.surface.copy(alpha = 0.94f)
+                  },
                 ),
                 modifier = Modifier
-                  .align(if (isUser) Alignment.CenterEnd else Alignment.CenterStart)
-                  .widthIn(max = 560.dp)
+                  .widthIn(max = 330.dp)
                   .border(
                     1.dp,
-                    if (isUser) tokens.primary.copy(alpha = 0.5f) else tokens.border,
-                    RoundedCornerShape(18.dp),
+                    if (isUser) tokens.primary.copy(alpha = 0.55f) else tokens.border,
+                    RoundedCornerShape(16.dp),
                   ),
               ) {
-                Column(
-                  modifier = Modifier.padding(14.dp),
-                  verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                   Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                   ) {
                     Text(
-                      text = if (isUser) "You" else "${msg.senderName} ${if (msg.modelId.isNotBlank()) "• ${msg.modelId}" else ""}",
-                      style = MaterialTheme.typography.labelLarge,
-                      color = if (isUser) tokens.primary else tokens.secondary,
+                      if (isUser) "You" else msg.agentName,
+                      style = MaterialTheme.typography.labelMedium,
+                      color = if (isUser) tokens.primary else tokens.tertiary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f),
                     )
-                    Row {
-                      IconButton(
-                        onClick = { clipboard.setText(AnnotatedString(msg.content)) },
-                        modifier = Modifier.size(32.dp),
-                      ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy message", tint = tokens.icon, modifier = Modifier.size(16.dp))
-                      }
+                    if (isUser) {
                       IconButton(
                         onClick = {
-                          val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, msg.content)
-                          }
-                          context.startActivity(Intent.createChooser(shareIntent, "Share response"))
+                          editingMessage = msg
+                          editingDraft = msg.text
                         },
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(28.dp),
                       ) {
-                        Icon(Icons.Default.Share, contentDescription = "Share message", tint = tokens.icon, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Edit, contentDescription = "Edit prompt", tint = tokens.icon, modifier = Modifier.size(15.dp))
                       }
-                      if (isUser) {
+                    } else {
+                      Row {
                         IconButton(
-                          onClick = {
-                            editingMessage = msg
-                            editingDraft = msg.content
-                          },
-                          modifier = Modifier.size(32.dp),
+                          onClick = { viewModel.voiceEngine.speakForAgent(msg.text, activeAgent) },
+                          modifier = Modifier.size(28.dp),
                         ) {
-                          Icon(Icons.Default.Edit, contentDescription = "Edit message", tint = tokens.icon, modifier = Modifier.size(16.dp))
-                        }
-                      } else {
-                        IconButton(
-                          onClick = { viewModel.voiceEngine.speakForAgent(msg.content, activeAgent) },
-                          modifier = Modifier.size(32.dp),
-                        ) {
-                          Icon(Icons.Default.VolumeUp, contentDescription = "Read aloud", tint = tokens.icon, modifier = Modifier.size(16.dp))
+                          Icon(Icons.Default.VolumeUp, contentDescription = "Read aloud", tint = tokens.icon, modifier = Modifier.size(15.dp))
                         }
                         IconButton(
-                          onClick = { viewModel.regenerateLastResponse() },
-                          modifier = Modifier.size(32.dp),
+                          onClick = { viewModel.exportDocument("cosmic_reply", msg.text, ExportFileFormat.MARKDOWN) },
+                          modifier = Modifier.size(28.dp),
                         ) {
-                          Icon(Icons.Default.Refresh, contentDescription = "Regenerate response", tint = tokens.icon, modifier = Modifier.size(16.dp))
+                          Icon(Icons.Default.Description, contentDescription = "Save to Files", tint = tokens.icon, modifier = Modifier.size(15.dp))
                         }
                       }
                     }
                   }
 
-                  if (msg.attachmentLabels.isNotEmpty()) {
-                    Text(
-                      text = "Attachments: ${msg.attachmentLabels.joinToString(", ")}",
-                      style = MaterialTheme.typography.labelSmall,
-                      color = tokens.tertiary,
-                    )
-                  }
-                  if (msg.reasoningSummary.isNotBlank()) {
-                    Text(
-                      text = msg.reasoningSummary,
-                      style = MaterialTheme.typography.labelSmall,
-                      color = tokens.tertiary,
-                    )
-                  }
-
-                  MarkdownRichContent(
-                    markdown = msg.content,
-                    onOpenCodeAsArtifact = { lang, code ->
-                      val type = when (lang.lowercase()) {
-                        "html", "htm" -> ArtifactType.HTML
-                        "jsx", "tsx", "react" -> ArtifactType.REACT
-                        "svg" -> ArtifactType.SVG
-                        else -> ArtifactType.CODE
-                      }
-                      viewModel.saveArtifact(
-                        ArtifactItem(
-                          title = "Snippet ($lang)",
-                          artifactType = type.name,
-                          language = lang,
-                          content = code,
-                          projectId = activeProjectId.orEmpty(),
-                        ),
-                        updateExistingVersion = false,
-                      )
-                      viewModel.navigateWorkspace(WorkspaceDrawerDest.ARTIFACTS)
-                    },
+                  Text(
+                    text = msg.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.text,
+                    softWrap = true,
                   )
 
-                  if (msg.artifactId.isNotBlank()) {
-                    OutlinedButton(onClick = { viewModel.openArtifact(msg.artifactId) }) {
-                      Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(16.dp))
-                      Spacer(Modifier.width(6.dp))
-                      Text("Open Live Artifact")
-                    }
+                  if (msg.attachmentNames.isNotEmpty()) {
+                    Text(
+                      "Attached: ${msg.attachmentNames.joinToString(", ")}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = tokens.icon,
+                    )
                   }
                 }
               }
@@ -707,89 +627,21 @@ fun ChatConversationScreen(
           }
 
           if (streaming != null) {
-            item {
+            item(key = "streaming_bubble") {
               Card(
                 colors = CardDefaults.cardColors(containerColor = tokens.surface),
                 modifier = Modifier
-                  .fillMaxWidth()
-                  .border(1.dp, tokens.primary, RoundedCornerShape(18.dp)),
+                  .widthIn(max = 330.dp)
+                  .border(1.dp, tokens.primary, RoundedCornerShape(16.dp)),
               ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                  Text("${activeAgent.name} (Streaming...)", style = MaterialTheme.typography.labelLarge, color = tokens.primary)
-                  Spacer(Modifier.height(6.dp))
-                  MarkdownRichContent(markdown = streaming.orEmpty())
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  Text("${activeAgent.name} • streaming", style = MaterialTheme.typography.labelMedium, color = tokens.primary)
+                  Text(
+                    streaming.orEmpty().ifBlank { "Thinking..." },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.text,
+                  )
                 }
-              }
-            }
-          }
-        }
-
-        // Pending Attachments strip
-        if (pendingAttachments.isNotEmpty()) {
-          LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(vertical = 4.dp),
-          ) {
-            items(pendingAttachments, key = { it.id }) { att ->
-              FilterChip(
-                selected = true,
-                onClick = { viewModel.removePendingAttachment(att.id) },
-                label = { Text("${att.label} ✕") },
-              )
-            }
-          }
-        }
-
-        // Input Composer
-        Surface(
-          color = tokens.surface.copy(alpha = 0.94f),
-          shape = RoundedCornerShape(22.dp),
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 8.dp)
-            .border(1.dp, tokens.border, RoundedCornerShape(22.dp)),
-        ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            IconButton(
-              onClick = { mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-              modifier = Modifier.testTag("attach_media_button"),
-            ) {
-              Icon(Icons.Default.Image, contentDescription = "Attach image or video", tint = tokens.icon)
-            }
-            IconButton(
-              onClick = { filePicker.launch(arrayOf("*/*")) },
-              modifier = Modifier.testTag("attach_file_button"),
-            ) {
-              Icon(Icons.Default.AttachFile, contentDescription = "Attach document or audio", tint = tokens.icon)
-            }
-            OutlinedTextField(
-              value = inputText,
-              onValueChange = { inputText = it },
-              placeholder = { Text("Ask ${activeAgent.name}...") },
-              maxLines = 4,
-              modifier = Modifier
-                .weight(1f)
-                .testTag("chat_prompt_input"),
-            )
-            if (streaming != null) {
-              IconButton(onClick = { viewModel.stopGeneration() }) {
-                Icon(Icons.Default.Stop, contentDescription = "Stop generating", tint = tokens.quaternary)
-              }
-            } else {
-              IconButton(
-                onClick = {
-                  val text = inputText
-                  inputText = ""
-                  viewModel.sendMessage(text)
-                },
-                modifier = Modifier.testTag("send_chat_button"),
-              ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = tokens.primary)
               }
             }
           }
@@ -811,9 +663,9 @@ fun ChatConversationScreen(
       },
       confirmButton = {
         Button(onClick = {
-          val msg = editingMessage ?: return@Button
+          val target = editingMessage ?: return@Button
           editingMessage = null
-          viewModel.editUserMessageAndResend(msg, editingDraft)
+          viewModel.editUserMessageAndResend(target, editingDraft)
         }) { Text("Update & Send") }
       },
       dismissButton = {
@@ -823,7 +675,11 @@ fun ChatConversationScreen(
   }
 
   if (showVoiceSheet) {
-    val tokens = LocalCosmicTheme.current
+    var voiceFallbackDraft by remember { mutableStateOf("") }
+    val latestAssistantReply = remember(messages, streaming) {
+      streaming?.takeIf { it.isNotBlank() }
+        ?: messages.lastOrNull { it.role == MessageRole.ASSISTANT }?.text.orEmpty()
+    }
     AlertDialog(
       onDismissRequest = {
         showVoiceSheet = false
@@ -832,28 +688,85 @@ fun ChatConversationScreen(
       title = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Icon(Icons.Default.GraphicEq, contentDescription = null, tint = tokens.primary)
-          Text("Cosmic Live Voice")
+          Text("Cosmic Live Voice", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          val activeNick = activeAgent.wakeWord.ifBlank { activeAgent.name }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+              selected = voiceState.voiceMode == VoiceListeningMode.SINGLE,
+              onClick = {
+                viewModel.voiceEngine.stopVoiceSession()
+                viewModel.startVoiceWithMode(VoiceListeningMode.SINGLE)
+              },
+              label = { Text("Single") },
+            )
+            FilterChip(
+              selected = voiceState.voiceMode == VoiceListeningMode.ALWAYS,
+              onClick = {
+                viewModel.voiceEngine.stopVoiceSession()
+                viewModel.startVoiceWithMode(VoiceListeningMode.ALWAYS)
+              },
+              label = { Text("Always") },
+            )
+          }
           Text(
             text = when {
-              voiceState.listening -> "Listening... say an agent's name (e.g. '${activeAgent.wakeWord}') or speak your request."
-              voiceState.speaking -> "${activeAgent.name} is speaking (speak or tap Interrupt to cut in)."
-              else -> "Voice session ready."
+              voiceState.taskRunning -> "${activeAgent.name} is thinking and preparing voice response..."
+              voiceState.speaking -> "${activeAgent.name} is speaking (${activeAgent.voiceName}). Tap Interrupt to cut in."
+              voiceState.voiceMode == VoiceListeningMode.ALWAYS && voiceState.listening ->
+                "Always background active — say \"$activeNick\" to wake ${activeAgent.name}."
+              voiceState.listening -> "Single mode listening... speak one command or question."
+              else -> "Voice ready (Online & Offline)."
             },
             style = MaterialTheme.typography.bodyMedium,
           )
           if (voiceState.partialTranscript.isNotBlank()) {
             Text(
-              text = "\"${voiceState.partialTranscript}\"",
+              "You: \"${voiceState.partialTranscript}\"",
               style = MaterialTheme.typography.titleMedium,
               color = tokens.primary,
             )
           }
+          if (latestAssistantReply.isNotBlank()) {
+            Card(
+              colors = CardDefaults.cardColors(containerColor = tokens.surface),
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, tokens.border, RoundedCornerShape(10.dp)),
+            ) {
+              Text(
+                latestAssistantReply.take(220),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.text,
+                modifier = Modifier.padding(10.dp),
+              )
+            }
+          }
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(
+              value = voiceFallbackDraft,
+              onValueChange = { voiceFallbackDraft = it },
+              placeholder = { Text("Type for voice reply...", maxLines = 1) },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            IconButton(
+              onClick = {
+                val p = voiceFallbackDraft.trim()
+                if (p.isNotBlank()) {
+                  voiceFallbackDraft = ""
+                  viewModel.sendMessage(p, speakResponse = true)
+                }
+              },
+            ) {
+              Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send & Speak", tint = tokens.primary)
+            }
+          }
           voiceState.detectedWakeWord?.let { wake ->
-            Text("Activated Agent: $wake", style = MaterialTheme.typography.labelLarge, color = tokens.tertiary)
+            Text("Detected wake word: $wake", style = MaterialTheme.typography.labelLarge, color = tokens.tertiary)
           }
           voiceState.lastError?.let { err ->
             Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -861,10 +774,19 @@ fun ChatConversationScreen(
         }
       },
       confirmButton = {
-        Button(onClick = { viewModel.voiceEngine.interruptSpeech(); viewModel.startVoiceChat(continuous = true) }) {
+        Button(
+          onClick = {
+            if (voiceState.speaking || voiceState.taskRunning) {
+              viewModel.voiceEngine.triggerBargeInInterrupt()
+            } else {
+              viewModel.voiceEngine.stopVoiceSession()
+              viewModel.startVoiceChat(continuous = true)
+            }
+          },
+        ) {
           Icon(Icons.Default.Mic, contentDescription = null)
           Spacer(Modifier.width(6.dp))
-          Text(if (voiceState.speaking) "Interrupt & Speak" else "Listen Again")
+          Text(if (voiceState.speaking || voiceState.taskRunning) "Interrupt & Speak" else "Listen Now", maxLines = 1)
         }
       },
       dismissButton = {
@@ -874,170 +796,441 @@ fun ChatConversationScreen(
         }) {
           Icon(Icons.Default.MicOff, contentDescription = null)
           Spacer(Modifier.width(4.dp))
-          Text("End Voice")
+          Text("End Voice", maxLines = 1)
         }
       },
     )
   }
+
+  if (showNotificationsDialog) {
+    NotificationsInboxDialog(viewModel = viewModel, onDismiss = { showNotificationsDialog = false })
+  }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun CollabChatScreen(
+fun MultiAgentCollabScreen(
   viewModel: CosmicViewModel,
   onOpenDrawer: () -> Unit,
 ) {
+  val context = LocalContext.current
   val tokens = LocalCosmicTheme.current
+  val prefs by viewModel.preferences.collectAsStateWithLifecycle()
   val agents by viewModel.agents.collectAsStateWithLifecycle()
-  val messages by viewModel.activeMessages.collectAsStateWithLifecycle()
-  val progress by viewModel.collabProgress.collectAsStateWithLifecycle()
-  val activity by viewModel.aiActivity.collectAsStateWithLifecycle()
+  val collabSessions by viewModel.collabSessions.collectAsStateWithLifecycle()
+  val messages by viewModel.currentCollabMessages.collectAsStateWithLifecycle()
+  val busy by viewModel.collabBusy.collectAsStateWithLifecycle()
+  val activeSpeaker by viewModel.activeCollabSpeaker.collectAsStateWithLifecycle()
+  val voiceEnabled by viewModel.collabVoiceEnabled.collectAsStateWithLifecycle()
+  val voiceState by viewModel.voiceEngine.state.collectAsStateWithLifecycle()
 
-  val selectedIds = remember(agents) {
-    mutableStateListOf<String>().apply {
-      addAll(agents.take(4).map { it.id })
+  val activeSession = remember(collabSessions, prefs.activeCollabSessionId) {
+    collabSessions.firstOrNull { it.id == prefs.activeCollabSessionId } ?: collabSessions.firstOrNull()
+  }
+
+  var selectedIds by remember(activeSession?.id, agents) {
+    val savedIds = activeSession?.participantAgentIds.orEmpty().filter { id -> agents.any { it.id == id } }
+    mutableStateOf(
+      if (savedIds.isNotEmpty()) savedIds.toSet()
+      else agents.take(2).map { it.id }.toSet(),
+    )
+  }
+  var maxRounds by remember(activeSession?.id) {
+    mutableStateOf((activeSession?.maxRounds ?: 3).coerceIn(1, 5))
+  }
+  var showParticipantsPanel by remember(messages.isEmpty()) { mutableStateOf(messages.isEmpty()) }
+  var showHistoryDialog by remember { mutableStateOf(false) }
+  var inputText by remember { mutableStateOf("") }
+
+  val listState = rememberLazyListState()
+
+  val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    if (granted) {
+      viewModel.toggleCollabVoiceSession(selectedIds.toList(), maxRounds)
+    } else {
+      viewModel.showError("Microphone permission is needed for Voice interruption in Agent Collab.")
     }
   }
-  var collabPrompt by remember { mutableStateOf("") }
-  var directAgentNote by remember { mutableStateOf("") }
+
+  LaunchedEffect(messages.size) {
+    if (messages.isNotEmpty() && !listState.isScrollInProgress) {
+      listState.animateScrollToItem((messages.size - 1).coerceAtLeast(0))
+    }
+  }
 
   Scaffold(
-    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+    containerColor = tokens.background,
     topBar = {
       TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = tokens.surface.copy(alpha = 0.88f)),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = tokens.surface),
         navigationIcon = {
           IconButton(onClick = onOpenDrawer) {
-            Icon(Icons.Default.Menu, contentDescription = "Open sidebar", tint = tokens.text)
+            Icon(Icons.Default.Menu, contentDescription = "Open drawer", tint = tokens.text)
           }
         },
         title = {
           Column {
-            Text("4-Agent Collab Studio", style = MaterialTheme.typography.titleMedium, color = tokens.text)
-            Text("Orchestrator + Research + Logic + Coding + Peer Review", style = MaterialTheme.typography.labelSmall, color = tokens.primary)
+            Text(
+              activeSession?.title ?: "Agent Collab Chat",
+              style = MaterialTheme.typography.titleMedium,
+              color = tokens.text,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              activeSpeaker?.let { "$it • conversing..." }
+                ?: "${selectedIds.size.coerceAtLeast(1)} agents • $maxRounds rounds",
+              style = MaterialTheme.typography.labelSmall,
+              color = tokens.primary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        },
+        actions = {
+          IconButton(
+            onClick = { showParticipantsPanel = !showParticipantsPanel },
+            modifier = Modifier.testTag("collab_config_toggle"),
+          ) {
+            Icon(
+              Icons.Default.Tune,
+              contentDescription = "Choose agents & rounds",
+              tint = if (showParticipantsPanel) tokens.primary else tokens.icon,
+            )
+          }
+          IconButton(
+            onClick = { showHistoryDialog = true },
+            modifier = Modifier.testTag("collab_history_button"),
+          ) {
+            Icon(Icons.Default.History, contentDescription = "Collab chat history", tint = tokens.icon)
+          }
+          IconButton(
+            onClick = {
+              val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+              if (hasMic) {
+                viewModel.toggleCollabVoiceSession(selectedIds.toList(), maxRounds)
+              } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+              }
+            },
+            modifier = Modifier.testTag("collab_voice_toggle"),
+          ) {
+            Icon(
+              Icons.Default.GraphicEq,
+              contentDescription = "Voice mode & interrupt",
+              tint = if (voiceState.active || voiceEnabled) tokens.tertiary else tokens.primary,
+            )
           }
         },
       )
+    },
+    bottomBar = {
+      Surface(
+        color = tokens.surface.copy(alpha = 0.96f),
+        tonalElevation = 4.dp,
+        modifier = Modifier
+          .fillMaxWidth()
+          .imePadding(),
+      ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+          if (voiceState.active && voiceState.partialTranscript.isNotBlank()) {
+            Text(
+              "Listening: \"${voiceState.partialTranscript}\"",
+              style = MaterialTheme.typography.labelMedium,
+              color = tokens.tertiary,
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+            )
+          }
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            OutlinedTextField(
+              value = inputText,
+              onValueChange = { inputText = it },
+              placeholder = {
+                Text(
+                  if (busy) "Interrupt & redirect agents..."
+                  else if (messages.isEmpty()) "Give topic to start agent chat..."
+                  else "Reply or interrupt discussion...",
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              },
+              maxLines = 4,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("collab_chat_input"),
+            )
+            if (busy) {
+              IconButton(
+                onClick = { viewModel.stopCollabDiscussion() },
+                modifier = Modifier.testTag("collab_stop_button"),
+              ) {
+                Icon(Icons.Default.Stop, contentDescription = "Stop discussion", tint = tokens.quaternary)
+              }
+            }
+            IconButton(
+              onClick = {
+                val prompt = inputText
+                inputText = ""
+                if (prompt.isNotBlank()) {
+                  viewModel.startOrResumeCollabDiscussion(
+                    rawText = prompt,
+                    selectedAgentIds = selectedIds.toList(),
+                    maxRounds = maxRounds,
+                  )
+                }
+              },
+              modifier = Modifier.testTag("collab_send_button"),
+            ) {
+              Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send to roundtable", tint = tokens.primary)
+            }
+          }
+        }
+      }
     },
   ) { innerPadding ->
     Column(
       modifier = Modifier
         .fillMaxSize()
-        .padding(innerPadding)
-        .padding(12.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+        .padding(innerPadding),
     ) {
-      Text("Select up to 4 Collaborating Agents (${selectedIds.size}/4)", style = MaterialTheme.typography.labelLarge, color = tokens.primary)
-      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(agents, key = { it.id }) { agent ->
-          val picked = agent.id in selectedIds
-          FilterChip(
-            selected = picked,
-            onClick = {
-              if (picked) {
-                if (selectedIds.size > 1) selectedIds.remove(agent.id)
-              } else if (selectedIds.size < 4) {
-                selectedIds.add(agent.id)
-              }
-            },
-            label = { Text(agent.name) },
-          )
-        }
-      }
-
-      if (progress != null) {
-        val p = progress!!
+      if (showParticipantsPanel) {
         Card(
-          colors = CardDefaults.cardColors(containerColor = tokens.card),
+          colors = CardDefaults.cardColors(containerColor = tokens.surface),
           modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, tokens.primary, RoundedCornerShape(16.dp)),
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .border(1.dp, tokens.border, RoundedCornerShape(14.dp)),
         ) {
-          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-              Text(p.stage, style = MaterialTheme.typography.titleMedium, color = tokens.primary)
-              IconButton(onClick = { viewModel.stopGeneration() }, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Default.Stop, contentDescription = "Stop collaboration", tint = tokens.quaternary)
+          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Default.Group, contentDescription = null, tint = tokens.primary, modifier = Modifier.size(18.dp))
+                Text("Select Agents & Count (${selectedIds.size}/${agents.size})", style = MaterialTheme.typography.titleSmall, color = tokens.text)
+              }
+              Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(2, 3, agents.size).distinct().filter { it > 0 }.forEach { count ->
+                  AssistChip(
+                    onClick = {
+                      val next = agents.take(count).map { it.id }.toSet()
+                      selectedIds = next
+                      viewModel.updateActiveCollabConfig(next.toList(), maxRounds)
+                    },
+                    label = { Text(if (count == agents.size) "All ($count)" else "$count") },
+                  )
+                }
               }
             }
-            LinearProgressIndicator(
-              progress = { (p.stepIndex.toFloat() / p.totalSteps.coerceAtLeast(1)).coerceIn(0f, 1f) },
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              agents.forEach { ag ->
+                val picked = ag.id in selectedIds
+                FilterChip(
+                  selected = picked,
+                  onClick = {
+                    val next = if (picked && selectedIds.size > 1) selectedIds - ag.id else selectedIds + ag.id
+                    selectedIds = next
+                    viewModel.updateActiveCollabConfig(next.toList(), maxRounds)
+                  },
+                  label = { Text("${ag.name} (${ag.voiceName})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+              }
+            }
+            Row(
               modifier = Modifier.fillMaxWidth(),
-            )
-            Text("Active: ${p.activeAgentName} • Step ${p.stepIndex}/${p.totalSteps}", style = MaterialTheme.typography.labelSmall, color = tokens.icon)
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text("Discussion Rounds: $maxRounds", style = MaterialTheme.typography.labelMedium, color = tokens.text)
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                (1..4).forEach { r ->
+                  FilterChip(
+                    selected = maxRounds == r,
+                    onClick = {
+                      maxRounds = r
+                      viewModel.updateActiveCollabConfig(selectedIds.toList(), r)
+                    },
+                    label = { Text("$r") },
+                  )
+                }
+              }
+            }
           }
         }
       }
 
       LazyColumn(
+        state = listState,
         modifier = Modifier
-          .weight(1f)
-          .fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+          .fillMaxWidth()
+          .weight(1f),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        items(messages, key = { it.id }) { msg ->
-          val roleColor = when (msg.resolvedRole()) {
-            MessageRole.ORCHESTRATOR -> tokens.primary
-            MessageRole.AGENT -> tokens.secondary
-            MessageRole.ASSISTANT -> tokens.tertiary
-            else -> tokens.text
+        if (messages.isEmpty()) {
+          item {
+            Card(
+              colors = CardDefaults.cardColors(containerColor = tokens.surface),
+              modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, tokens.border, RoundedCornerShape(14.dp)),
+            ) {
+              Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Live Multi-Agent Roundtable", style = MaterialTheme.typography.titleMedium, color = tokens.primary)
+                Text(
+                  "Enter any topic below or tap the Voice icon to talk live. Selected agents will discuss and respond to each other automatically — type or speak anytime to interrupt and steer the chat!",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = tokens.icon,
+                )
+              }
+            }
           }
-          Card(
-            colors = CardDefaults.cardColors(containerColor = tokens.card.copy(alpha = 0.92f)),
-            modifier = Modifier
-              .fillMaxWidth()
-              .border(1.dp, roleColor.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
+        }
+
+        items(messages, key = { it.id }) { msg ->
+          val accent = when {
+            msg.isUser -> tokens.primary
+            msg.senderAgentId.hashCode() % 3 == 0 -> tokens.tertiary
+            msg.senderAgentId.hashCode() % 3 == 1 -> tokens.secondary
+            else -> tokens.primary
+          }
+          val linkedAgent = remember(agents, msg.senderAgentId) {
+            agents.firstOrNull { it.id == msg.senderAgentId } ?: viewModel.activeAgent()
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start,
           ) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              Text(msg.senderName, style = MaterialTheme.typography.titleMedium, color = roleColor)
-              MarkdownRichContent(markdown = msg.content)
+            Card(
+              colors = CardDefaults.cardColors(
+                containerColor = if (msg.isUser) tokens.primary.copy(alpha = 0.20f) else tokens.surface,
+              ),
+              modifier = Modifier
+                .widthIn(max = 330.dp)
+                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp)),
+            ) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Text(
+                    if (msg.isUser) "You" else "${msg.senderName} • ${msg.modelId}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
+                  if (!msg.isUser) {
+                    IconButton(
+                      onClick = { viewModel.voiceEngine.speakForAgent(msg.text, linkedAgent) },
+                      modifier = Modifier.size(28.dp),
+                    ) {
+                      Icon(Icons.Default.VolumeUp, contentDescription = "Speak reply", tint = tokens.icon, modifier = Modifier.size(15.dp))
+                    }
+                  }
+                }
+                Text(
+                  msg.text,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = tokens.text,
+                  softWrap = true,
+                )
+              }
+            }
+          }
+        }
+
+        if (activeSpeaker != null) {
+          item(key = "collab_typing_indicator") {
+            Card(
+              colors = CardDefaults.cardColors(containerColor = tokens.surface),
+              modifier = Modifier
+                .widthIn(max = 280.dp)
+                .border(1.dp, tokens.primary, RoundedCornerShape(14.dp)),
+            ) {
+              Text(
+                "$activeSpeaker is responding...",
+                style = MaterialTheme.typography.labelMedium,
+                color = tokens.primary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+              )
             }
           }
         }
       }
+    }
+  }
 
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-          value = collabPrompt,
-          onValueChange = { collabPrompt = it },
-          placeholder = { Text("Assign complex task to 4-Agent Team...") },
-          modifier = Modifier
-            .weight(1f)
-            .testTag("collab_task_input"),
-        )
-        Button(
-          onClick = {
-            val task = collabPrompt
-            collabPrompt = ""
-            viewModel.startFourAgentCollab(task, selectedIds.toList())
-          },
-          enabled = activity == AiActivityState.IDLE || activity == AiActivityState.COMPLETED || activity == AiActivityState.ERROR,
-          modifier = Modifier.testTag("start_collab_button"),
-        ) {
-          Icon(Icons.Default.Hub, contentDescription = null)
-          Spacer(Modifier.width(6.dp))
-          Text("Launch")
-        }
-      }
-
-      if (messages.isNotEmpty()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-          OutlinedTextField(
-            value = directAgentNote,
-            onValueChange = { directAgentNote = it },
-            placeholder = { Text("Follow up with an individual agent (e.g. @Alfred revise UI)...") },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-          )
-          OutlinedButton(onClick = {
-            val txt = directAgentNote
-            directAgentNote = ""
-            viewModel.sendMessage(txt)
-          }) {
-            Text("Message")
+  if (showHistoryDialog) {
+    AlertDialog(
+      onDismissRequest = { showHistoryDialog = false },
+      title = { Text("Collab Chat History") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Button(
+            onClick = {
+              viewModel.createNewCollabSession(agentIds = selectedIds.toList(), maxRounds = maxRounds)
+              showHistoryDialog = false
+            },
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("New Roundtable Chat")
+          }
+          LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(collabSessions, key = { it.id }) { cs ->
+              val current = cs.id == prefs.activeCollabSessionId
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .border(
+                    1.dp,
+                    if (current) tokens.primary else tokens.border,
+                    RoundedCornerShape(10.dp),
+                  )
+                  .clickable {
+                    viewModel.selectCollabSession(cs.id)
+                    showHistoryDialog = false
+                  }
+                  .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(cs.title, style = MaterialTheme.typography.titleSmall, color = tokens.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Text(
+                    "${cs.participantAgentIds.size} agents • ${cs.maxRounds} rounds",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.primary,
+                  )
+                }
+                if (collabSessions.size > 1) {
+                  IconButton(
+                    onClick = { viewModel.deleteCollabSession(cs.id) },
+                    modifier = Modifier.size(30.dp),
+                  ) {
+                    Icon(Icons.Default.Delete, contentDescription = "Delete collab session", tint = tokens.quaternary, modifier = Modifier.size(16.dp))
+                  }
+                }
+              }
+            }
           }
         }
-      }
-    }
+      },
+      confirmButton = {
+        TextButton(onClick = { showHistoryDialog = false }) { Text("Close") }
+      },
+    )
   }
 }

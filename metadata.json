@@ -1,6 +1,6 @@
 {
-  "name": "Cosmic AI",
-  "description": "Multi-provider, multi-agent AI assistant with collaborative workflows, skills, artifacts, voice, customizable themes, AI browser, and Android assistant integration.",
+  "name": "COSMIC AI",
+  "description": "Multi-agent AI assistant workspace with custom providers, Supabase/mobile storage, continuous barge-in voice, animated Floating Ball, and resizable Floating Windows.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

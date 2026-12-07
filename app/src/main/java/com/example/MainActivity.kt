@@ -6,12 +6,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,50 +21,42 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import com.example.data.firebase.configureAppCheck
+import com.example.data.model.VoiceListeningMode
 import com.example.services.AccessibilityBridge
 import com.example.services.CosmicOverlayService
 import com.example.services.OverlayStateBridge
 import com.example.ui.CosmicViewModel
-import com.example.ui.auth.CosmicAuthScreen
 import com.example.ui.auth.ProviderSetupWizardScreen
 import com.example.ui.components.TouchVisualIndicatorLayer
 import com.example.ui.screens.ChatRootWorkspace
@@ -73,45 +64,28 @@ import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.SettingsAndCustomizationScreen
 import com.example.ui.theme.CosmicTheme
 import com.example.ui.theme.LocalCosmicTheme
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.callbackFlow
 
 class MainActivity : ComponentActivity() {
   private var launchVoiceOnStart by mutableStateOf(false)
+  private var openWindowPickerOnStart by mutableStateOf(false)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    configureAppCheck(this, intent)
     launchVoiceOnStart = intent?.getBooleanExtra(CosmicOverlayService.EXTRA_START_VOICE, false) == true
+    openWindowPickerOnStart = intent?.getBooleanExtra(CosmicOverlayService.EXTRA_OPEN_WINDOW_PICKER, false) == true
     enableEdgeToEdge()
 
     setContent {
-      val currentUser by Firebase.auth.authStateFlow()
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
-
-      val user = currentUser
-      if (user == null) {
-        CosmicTheme {
-          CosmicAuthScreen(onAuthSuccess = {})
-        }
-      } else {
-        key(user.uid) {
-          val vm: CosmicViewModel = viewModel(
-            key = user.uid,
-            factory = CosmicViewModel.provideFactory(applicationContext as Application, user.uid),
-          )
-          CosmicSignedInApp(
-            viewModel = vm,
-            launchVoiceOnStart = launchVoiceOnStart,
-            onConsumeVoiceLaunch = { launchVoiceOnStart = false },
-          )
-        }
-      }
+      val vm: CosmicViewModel = viewModel(
+        factory = CosmicViewModel.provideFactory(applicationContext as Application),
+      )
+      CosmicWorkspaceApp(
+        viewModel = vm,
+        launchVoiceOnStart = launchVoiceOnStart,
+        openWindowPickerOnStart = openWindowPickerOnStart,
+        onConsumeVoiceLaunch = { launchVoiceOnStart = false },
+        onConsumeWindowPickerLaunch = { openWindowPickerOnStart = false },
+      )
     }
   }
 
@@ -120,20 +94,19 @@ class MainActivity : ComponentActivity() {
     if (intent.getBooleanExtra(CosmicOverlayService.EXTRA_START_VOICE, false)) {
       launchVoiceOnStart = true
     }
+    if (intent.getBooleanExtra(CosmicOverlayService.EXTRA_OPEN_WINDOW_PICKER, false)) {
+      openWindowPickerOnStart = true
+    }
   }
 }
 
-private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-  val listener = FirebaseAuth.AuthStateListener { trySend(it.currentUser) }
-  addAuthStateListener(listener)
-  awaitClose { removeAuthStateListener(listener) }
-}
-
 @Composable
-private fun CosmicSignedInApp(
+private fun CosmicWorkspaceApp(
   viewModel: CosmicViewModel,
   launchVoiceOnStart: Boolean,
+  openWindowPickerOnStart: Boolean,
   onConsumeVoiceLaunch: () -> Unit,
+  onConsumeWindowPickerLaunch: () -> Unit,
 ) {
   val context = LocalContext.current
   val tokens by viewModel.activeThemeTokens.collectAsStateWithLifecycle()
@@ -142,19 +115,44 @@ private fun CosmicSignedInApp(
   val bannerError by viewModel.bannerError.collectAsStateWithLifecycle()
   val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
   val touchVisual by AccessibilityBridge.touchVisual.collectAsStateWithLifecycle()
+  val pendingSafetyConfirm by viewModel.pendingSafetyConfirm.collectAsStateWithLifecycle()
+  val overlayRunning by OverlayStateBridge.isRunning.collectAsStateWithLifecycle()
 
-  var showProviderWizard by remember { mutableStateOf(false) }
+  var showSetupHub by remember { mutableStateOf(false) }
+  var setupInitialTab by remember { mutableIntStateOf(0) }
+  var requestOpenFloatingPicker by remember { mutableStateOf(false) }
+  var pendingRequestedVoiceMode by remember { mutableStateOf(VoiceListeningMode.SINGLE) }
 
   val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-    if (granted) viewModel.startVoiceChat(continuous = true)
+    if (granted) viewModel.startVoiceWithMode(pendingRequestedVoiceMode, toggleIfActive = false)
     else viewModel.showError("Microphone permission denied.")
   }
 
-  LaunchedEffect(Unit) {
+  DisposableEffect(Unit) {
     OverlayStateBridge.onVoiceRequested = {
       val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-      if (ok) viewModel.startVoiceChat(continuous = true)
-      else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+      if (ok) viewModel.startVoiceWithMode(VoiceListeningMode.ALWAYS, toggleIfActive = true)
+      else {
+        pendingRequestedVoiceMode = VoiceListeningMode.ALWAYS
+        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+      }
+    }
+    OverlayStateBridge.onVoiceModeRequested = { mode ->
+      val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+      if (ok) viewModel.startVoiceWithMode(mode, toggleIfActive = false)
+      else {
+        pendingRequestedVoiceMode = mode
+        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+      }
+    }
+    OverlayStateBridge.onOpenFloatingAppsPicker = {
+      viewModel.selectPrimaryTab(2)
+      requestOpenFloatingPicker = true
+    }
+    onDispose {
+      OverlayStateBridge.onVoiceRequested = null
+      OverlayStateBridge.onVoiceModeRequested = null
+      OverlayStateBridge.onOpenFloatingAppsPicker = null
     }
   }
 
@@ -167,66 +165,62 @@ private fun CosmicSignedInApp(
     }
   }
 
-  CosmicTheme(tokens = tokens) {
-    val activeTokens = LocalCosmicTheme.current
-    val firstLaunchPending = prefs != null && prefs?.onboardingDone == false
-
-    BackHandler(enabled = showProviderWizard) {
-      showProviderWizard = false
+  LaunchedEffect(openWindowPickerOnStart) {
+    if (openWindowPickerOnStart) {
+      onConsumeWindowPickerLaunch()
+      viewModel.selectPrimaryTab(2)
+      requestOpenFloatingPicker = true
     }
+  }
 
+  CosmicTheme(
+    tokens = tokens,
+    fontScale = prefs.fontScale,
+    useDynamicColor = prefs.useDynamicSystemColor,
+  ) {
+    val activeTokens = LocalCosmicTheme.current
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .background(
-          Brush.verticalGradient(
-            listOf(activeTokens.background, activeTokens.surface, activeTokens.background),
-          ),
-        ),
+        .background(activeTokens.background),
     ) {
-      val appBg = prefs?.appBackgroundUri.orEmpty()
-      if (appBg.isNotBlank()) {
-        AsyncImage(
-          model = ImageRequest.Builder(context).data(appBg).build(),
-          contentDescription = null,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier
-            .fillMaxSize()
-            .alpha(0.24f),
-        )
-      }
-
-      if (firstLaunchPending || showProviderWizard) {
+      if (showSetupHub) {
         ProviderSetupWizardScreen(
           viewModel = viewModel,
-          isFirstLaunch = firstLaunchPending,
-          onDone = { showProviderWizard = false },
+          initialTab = setupInitialTab,
+          onClose = { showSetupHub = false },
         )
       } else {
-        val navItems = listOf(
-          Triple(0, stringResource(R.string.nav_chat), Icons.Default.AutoAwesome),
-          Triple(1, stringResource(R.string.nav_home), Icons.Default.Home),
-          Triple(2, stringResource(R.string.nav_settings), Icons.Default.Settings),
-        )
-
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-          val isExpanded = maxWidth >= 600.dp
+          val useRail = maxWidth >= 660.dp
 
           Scaffold(
-            containerColor = Color.Transparent,
+            containerColor = activeTokens.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-              if (!isExpanded) {
-                NavigationBar(containerColor = activeTokens.surface.copy(alpha = 0.96f)) {
-                  navItems.forEach { (idx, label, icon) ->
-                    NavigationBarItem(
-                      selected = activeTab == idx,
-                      onClick = { viewModel.selectPrimaryTab(idx) },
-                      icon = { Icon(icon, contentDescription = label) },
-                      label = { Text(label) },
-                      modifier = Modifier.testTag("nav_tab_${label.lowercase()}"),
-                    )
-                  }
+              if (!useRail) {
+                NavigationBar(containerColor = activeTokens.surface) {
+                  NavigationBarItem(
+                    selected = activeTab == 0,
+                    onClick = { viewModel.selectPrimaryTab(0) },
+                    icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                    label = { Text("Home", maxLines = 1) },
+                    modifier = Modifier.testTag("nav_home"),
+                  )
+                  NavigationBarItem(
+                    selected = activeTab == 1,
+                    onClick = { viewModel.selectPrimaryTab(1) },
+                    icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chat") },
+                    label = { Text("Chat", maxLines = 1) },
+                    modifier = Modifier.testTag("nav_chat"),
+                  )
+                  NavigationBarItem(
+                    selected = activeTab == 2,
+                    onClick = { viewModel.selectPrimaryTab(2) },
+                    icon = { Icon(Icons.Default.Tune, contentDescription = "Settings") },
+                    label = { Text("Settings", maxLines = 1) },
+                    modifier = Modifier.testTag("nav_settings"),
+                  )
                 }
               }
             },
@@ -236,33 +230,72 @@ private fun CosmicSignedInApp(
                 .fillMaxSize()
                 .padding(innerPadding),
             ) {
-              if (isExpanded) {
-                NavigationRail(containerColor = activeTokens.surface.copy(alpha = 0.96f)) {
-                  navItems.forEach { (idx, label, icon) ->
-                    NavigationRailItem(
-                      selected = activeTab == idx,
-                      onClick = { viewModel.selectPrimaryTab(idx) },
-                      icon = { Icon(icon, contentDescription = label) },
-                      label = { Text(label) },
-                      modifier = Modifier.testTag("nav_rail_${label.lowercase()}"),
-                    )
-                  }
+              if (useRail) {
+                NavigationRail(containerColor = activeTokens.surface) {
+                  NavigationRailItem(
+                    selected = activeTab == 0,
+                    onClick = { viewModel.selectPrimaryTab(0) },
+                    icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                    label = { Text("Home") },
+                  )
+                  NavigationRailItem(
+                    selected = activeTab == 1,
+                    onClick = { viewModel.selectPrimaryTab(1) },
+                    icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chat") },
+                    label = { Text("Chat") },
+                  )
+                  NavigationRailItem(
+                    selected = activeTab == 2,
+                    onClick = { viewModel.selectPrimaryTab(2) },
+                    icon = { Icon(Icons.Default.Tune, contentDescription = "Settings") },
+                    label = { Text("Settings") },
+                  )
                 }
               }
 
-              Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                AnimatedContent(targetState = activeTab, label = "primary_tabs") { tab ->
-                  when (tab) {
-                    0 -> ChatRootWorkspace(
-                      viewModel = viewModel,
-                      onOpenProviderSetup = { showProviderWizard = true },
-                    )
-                    1 -> HomeDashboardScreen(viewModel = viewModel)
-                    else -> SettingsAndCustomizationScreen(
-                      viewModel = viewModel,
-                      onOpenProviderSetup = { showProviderWizard = true },
-                    )
+              Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                AnimatedVisibility(visible = bannerError != null || statusBanner != null) {
+                  val isErr = bannerError != null
+                  Surface(
+                    color = if (isErr) activeTokens.quaternary.copy(alpha = 0.22f) else activeTokens.tertiary.copy(alpha = 0.20f),
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Text(
+                        text = bannerError ?: statusBanner.orEmpty(),
+                        color = activeTokens.text,
+                        modifier = Modifier.weight(1f),
+                      )
+                      TextButton(onClick = { viewModel.clearBanners() }) {
+                        Text("OK")
+                      }
+                    }
                   }
+                }
+
+                when (activeTab) {
+                  0 -> HomeDashboardScreen(
+                    viewModel = viewModel,
+                    onOpenChat = { viewModel.selectPrimaryTab(1) },
+                    onOpenSettings = { viewModel.selectPrimaryTab(2) },
+                    onOpenSetupHub = { tabIdx ->
+                      setupInitialTab = tabIdx
+                      showSetupHub = true
+                    },
+                  )
+                  1 -> ChatRootWorkspace(viewModel = viewModel)
+                  else -> SettingsAndCustomizationScreen(
+                    viewModel = viewModel,
+                    openFloatingAppPickerInitially = requestOpenFloatingPicker,
+                    onConsumedFloatingPickerFlag = { requestOpenFloatingPicker = false },
+                    onOpenSetupHub = { tabIdx ->
+                      setupInitialTab = tabIdx
+                      showSetupHub = true
+                    },
+                  )
                 }
               }
             }
@@ -270,37 +303,32 @@ private fun CosmicSignedInApp(
         }
       }
 
-      // Global live error / status toast card
-      val alertMsg = bannerError ?: statusBanner
-      if (alertMsg != null) {
-        Card(
-          colors = CardDefaults.cardColors(
-            containerColor = if (bannerError != null) MaterialTheme.colorScheme.errorContainer else activeTokens.card,
-          ),
-          modifier = Modifier
-            .align(Alignment.TopCenter)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(12.dp)
-            .fillMaxWidth(),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = alertMsg,
-              style = MaterialTheme.typography.bodyMedium,
-              color = if (bannerError != null) MaterialTheme.colorScheme.onErrorContainer else activeTokens.text,
-              modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = { viewModel.clearAlerts() }) {
-              Text("Dismiss")
-            }
-          }
-        }
-      }
+      TouchVisualIndicatorLayer(point = touchVisual)
 
-      TouchVisualIndicatorLayer(event = touchVisual)
+      val req = pendingSafetyConfirm
+      if (req != null && !overlayRunning) {
+        AlertDialog(
+          onDismissRequest = { viewModel.resolveSafetyConfirm(req.id, false) },
+          title = { Text(req.category.title) },
+          text = { Text(req.summary) },
+          confirmButton = {
+            Button(
+              onClick = { viewModel.resolveSafetyConfirm(req.id, true) },
+              modifier = Modifier.testTag("tap_confirm_safety_button"),
+            ) {
+              Text("Tap Confirm")
+            }
+          },
+          dismissButton = {
+            TextButton(
+              onClick = { viewModel.resolveSafetyConfirm(req.id, false) },
+              modifier = Modifier.testTag("cancel_safety_button"),
+            ) {
+              Text("Cancel")
+            }
+          },
+        )
+      }
     }
   }
 }

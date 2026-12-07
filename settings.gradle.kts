@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Cosmic AI"
+rootProject.name = "COSMIC AI"
 
 include(":app")
