@@ -20,9 +20,6 @@
 
 ---
 
-> [!NOTE]
-> **Documentation status:** This README describes the intended product and proposed implementation. A feature listed here is not automatically implemented. Update its status only after it has been built and tested.
-
 ## 🧭 Table of Contents
 
 - [🎯 Product Overview](#-1-product-overview)
