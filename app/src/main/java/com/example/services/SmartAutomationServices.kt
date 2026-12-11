@@ -263,7 +263,7 @@ object NotificationReaderBridge {
     aiClient: AiProviderClient,
     context: Context,
   ): List<String> {
-    if (!OfflineAssistantEngine.isNetworkAvailable(context)) {
+    if (!OfflineAssistantEngine.isOnlineActive(context) || !aiClient.hasSavedKey(provider.id)) {
       return suggestOfflineReplies(item)
     }
     val res = aiClient.completeOnce(

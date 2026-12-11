@@ -534,7 +534,7 @@ fun AddHomeWidgetDialog(
                     .background(tokens.surface),
                   contentAlignment = Alignment.CenterStart,
                 ) {
-                  Text("  COSMIC AI Info Box (Top)", fontSize = 10.sp, color = tokens.icon)
+                  Text("  LEGEND Info Box (Top)", fontSize = 10.sp, color = tokens.icon)
                 }
                 Box(
                   modifier = Modifier
@@ -544,7 +544,7 @@ fun AddHomeWidgetDialog(
                     .background(tokens.surface.copy(alpha = 0.7f)),
                   contentAlignment = Alignment.CenterStart,
                 ) {
-                  Text("  Agents Strip • Cosmic • Jarvis ...", fontSize = 9.sp, color = tokens.primary)
+                  Text("  Agents Strip • Legend • Jarvis ...", fontSize = 9.sp, color = tokens.primary)
                 }
 
                 // Construct preview list with new draft inserted at insertIndex

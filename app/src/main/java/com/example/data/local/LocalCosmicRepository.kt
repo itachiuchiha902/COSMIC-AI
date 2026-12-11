@@ -1,24 +1,43 @@
 package com.example.data.local
 
 import android.content.Context
+import com.example.data.model.AccountJobStatus
+import com.example.data.model.AccountScheduledJob
 import com.example.data.model.AgentProfile
+import com.example.data.model.AppBuilderProject
 import com.example.data.model.AutomationRoutine
+import com.example.data.model.BuilderAgentTestReport
+import com.example.data.model.BuilderMessage
+import com.example.data.model.BuilderProjectFile
+import com.example.data.model.BuilderTargetType
 import com.example.data.model.BuiltInCatalog
 import com.example.data.model.ChatMessage
 import com.example.data.model.ChatSession
+import com.example.data.model.CloudRelayConfig
 import com.example.data.model.CollabMessage
 import com.example.data.model.CollabSession
 import com.example.data.model.ConnectionStatus
+import com.example.data.model.ConnectorKind
+import com.example.data.model.ConnectorProfile
 import com.example.data.model.DatabaseConfig
 import com.example.data.model.DatabaseType
 import com.example.data.model.HomeWidgetConfig
+import com.example.data.model.McpToolInfo
 import com.example.data.model.MessageRole
 import com.example.data.model.ProjectWorkspace
 import com.example.data.model.ProviderConfig
 import com.example.data.model.ProviderType
+import com.example.data.model.ReasoningLevel
 import com.example.data.model.RoutineTriggerType
 import com.example.data.model.SkillDefinition
+import com.example.data.model.SocialAccountActionLog
+import com.example.data.model.SocialAccountProfile
+import com.example.data.model.SocialAuthMethod
+import com.example.data.model.SocialPlatformType
+import com.example.data.model.SpecialistAgentRole
+import com.example.data.model.ThemeAppearanceMode
 import com.example.data.model.UserPreferences
+import com.example.data.model.WebhookEventRecord
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +90,24 @@ class LocalCosmicRepository(context: Context) {
   private val _routines = MutableStateFlow<List<AutomationRoutine>>(defaultRoutines())
   val routines: StateFlow<List<AutomationRoutine>> = _routines.asStateFlow()
 
+  private val _builderProjects = MutableStateFlow<List<AppBuilderProject>>(defaultBuilderProjects())
+  val builderProjects: StateFlow<List<AppBuilderProject>> = _builderProjects.asStateFlow()
+
+  private val _connectors = MutableStateFlow<List<ConnectorProfile>>(BuiltInCatalog.builtInConnectors)
+  val connectors: StateFlow<List<ConnectorProfile>> = _connectors.asStateFlow()
+
+  private val _socialAccounts = MutableStateFlow<List<SocialAccountProfile>>(emptyList())
+  val socialAccounts: StateFlow<List<SocialAccountProfile>> = _socialAccounts.asStateFlow()
+
+  private val _accountJobs = MutableStateFlow<List<AccountScheduledJob>>(emptyList())
+  val accountJobs: StateFlow<List<AccountScheduledJob>> = _accountJobs.asStateFlow()
+
+  private val _webhookEvents = MutableStateFlow<List<WebhookEventRecord>>(emptyList())
+  val webhookEvents: StateFlow<List<WebhookEventRecord>> = _webhookEvents.asStateFlow()
+
+  private val _cloudRelayConfig = MutableStateFlow(CloudRelayConfig())
+  val cloudRelayConfig: StateFlow<CloudRelayConfig> = _cloudRelayConfig.asStateFlow()
+
   init {
     loadFromDiskIntoRam()
   }
@@ -83,6 +120,7 @@ class LocalCosmicRepository(context: Context) {
 
   fun updatePreferences(updated: UserPreferences) {
     _preferences.value = updated
+    com.example.services.CosmicAppRuntime.setForceOffline(appContext, updated.forceOfflineMode)
     persistAsync()
   }
 
@@ -184,7 +222,7 @@ class LocalCosmicRepository(context: Context) {
     val nextMap = _messagesBySession.value.toMutableMap().apply { remove(sessionId) }
     _messagesBySession.value = nextMap
     if (remaining.isEmpty()) {
-      val fresh = ChatSession(id = "chat_welcome", title = "Cosmic Workspace", projectId = "proj_general", agentId = _preferences.value.activeAgentId)
+      val fresh = ChatSession(id = "chat_welcome", title = "LEGEND Workspace", projectId = "proj_general", agentId = _preferences.value.activeAgentId)
       _sessions.value = listOf(fresh)
       _preferences.value = _preferences.value.copy(activeSessionId = fresh.id)
     } else {
@@ -204,7 +242,7 @@ class LocalCosmicRepository(context: Context) {
 
     _sessions.value = _sessions.value.map { s ->
       if (s.id == message.sessionId) {
-        val autoTitle = if (s.title == "New Cosmic Chat" && message.role == MessageRole.USER) {
+        val autoTitle = if ((s.title == "New LEGEND Chat" || s.title == "New Cosmic Chat") && message.role == MessageRole.USER) {
           message.text.trim().take(34).ifBlank { s.title }
         } else s.title
         s.copy(title = autoTitle, updatedAtMs = System.currentTimeMillis())
@@ -382,6 +420,109 @@ class LocalCosmicRepository(context: Context) {
 
   fun clearAllMemoryCacheNotice(): Int = _messagesBySession.value.values.sumOf { it.size }
 
+  fun saveBuilderProject(project: AppBuilderProject) {
+    val updated = project.copy(updatedAtMs = System.currentTimeMillis())
+    val list = _builderProjects.value.toMutableList()
+    val idx = list.indexOfFirst { it.id == updated.id }
+    if (idx >= 0) list[idx] = updated else list.add(0, updated)
+    _builderProjects.value = list.sortedByDescending { it.updatedAtMs }
+    _preferences.value = _preferences.value.copy(activeBuilderProjectId = updated.id)
+    persistAsync()
+  }
+
+  fun selectBuilderProject(projectId: String) {
+    _preferences.value = _preferences.value.copy(activeBuilderProjectId = projectId)
+    persistAsync()
+  }
+
+  fun deleteBuilderProject(projectId: String) {
+    val remaining = _builderProjects.value.filterNot { it.id == projectId }
+    _builderProjects.value = remaining.ifEmpty { defaultBuilderProjects() }
+    if (_preferences.value.activeBuilderProjectId == projectId) {
+      _preferences.value = _preferences.value.copy(activeBuilderProjectId = _builderProjects.value.first().id)
+    }
+    persistAsync()
+  }
+
+  fun saveConnector(connector: ConnectorProfile) {
+    val list = _connectors.value.toMutableList()
+    val idx = list.indexOfFirst { it.id == connector.id }
+    if (idx >= 0) list[idx] = connector else list.add(0, connector)
+    _connectors.value = list
+    persistAsync()
+  }
+
+  fun toggleConnectorEnabled(connectorId: String, enabled: Boolean? = null) {
+    _connectors.value = _connectors.value.map { c ->
+      if (c.id == connectorId) c.copy(enabled = enabled ?: !c.enabled) else c
+    }
+    persistAsync()
+  }
+
+  fun deleteConnector(connectorId: String) {
+    val target = _connectors.value.firstOrNull { it.id == connectorId } ?: return
+    if (target.id in BuiltInCatalog.builtInConnectors.map { it.id }) {
+      val baseline = BuiltInCatalog.builtInConnectors.first { it.id == target.id }
+      saveConnector(baseline)
+    } else {
+      _connectors.value = _connectors.value.filterNot { it.id == connectorId }
+      persistAsync()
+    }
+  }
+
+  fun saveSocialAccount(account: SocialAccountProfile) {
+    val list = _socialAccounts.value.toMutableList()
+    val idx = list.indexOfFirst { it.id == account.id }
+    if (idx >= 0) list[idx] = account else list.add(0, account)
+    _socialAccounts.value = list
+    persistAsync()
+  }
+
+  fun appendSocialAccountLog(accountId: String, log: SocialAccountActionLog) {
+    _socialAccounts.value = _socialAccounts.value.map { acc ->
+      if (acc.id == accountId) {
+        acc.copy(
+          lastHandledAtMs = log.timestampMs,
+          recentLogs = (listOf(log) + acc.recentLogs).take(30),
+        )
+      } else acc
+    }
+    persistAsync()
+  }
+
+  fun deleteSocialAccount(accountId: String) {
+    _socialAccounts.value = _socialAccounts.value.filterNot { it.id == accountId }
+    _accountJobs.value = _accountJobs.value.filterNot { it.accountId == accountId }
+    _webhookEvents.value = _webhookEvents.value.filterNot { it.accountId == accountId }
+    persistAsync()
+  }
+
+  fun saveAccountJob(job: AccountScheduledJob) {
+    val list = _accountJobs.value.toMutableList()
+    val idx = list.indexOfFirst { it.id == job.id }
+    if (idx >= 0) list[idx] = job else list.add(0, job)
+    _accountJobs.value = list.take(80)
+    persistAsync()
+  }
+
+  fun deleteAccountJob(jobId: String) {
+    _accountJobs.value = _accountJobs.value.filterNot { it.id == jobId }
+    persistAsync()
+  }
+
+  fun saveWebhookEvent(event: WebhookEventRecord) {
+    val list = _webhookEvents.value.toMutableList()
+    val idx = list.indexOfFirst { it.id == event.id }
+    if (idx >= 0) list[idx] = event else list.add(0, event)
+    _webhookEvents.value = list.take(100)
+    persistAsync()
+  }
+
+  fun updateCloudRelayConfig(config: CloudRelayConfig) {
+    _cloudRelayConfig.value = config
+    persistAsync()
+  }
+
   fun exportWorkspaceSnapshotJson(): String {
     val root = JSONObject()
     root.put("preferences", prefsToJson(_preferences.value))
@@ -395,6 +536,11 @@ class LocalCosmicRepository(context: Context) {
     root.put("collabMessages", collabMessagesMapToJson(_collabMessagesBySession.value))
     root.put("homeWidgets", homeWidgetsToJson(_homeWidgets.value))
     root.put("routines", routinesToJson(_routines.value))
+    root.put("connectors", connectorsToJson(_connectors.value))
+    root.put("socialAccounts", socialAccountsToJson(_socialAccounts.value))
+    root.put("accountJobs", accountJobsToJson(_accountJobs.value))
+    root.put("webhookEvents", webhookEventsToJson(_webhookEvents.value))
+    root.put("cloudRelayConfig", cloudRelayToJson(_cloudRelayConfig.value))
     return root.toString()
   }
 
@@ -467,9 +613,104 @@ class LocalCosmicRepository(context: Context) {
       } else {
         defaultRoutines()
       }
+      _builderProjects.value = if (root.has("builderProjects")) {
+        root.optJSONArray("builderProjects")?.let(::jsonToBuilderProjects)?.takeIf { it.isNotEmpty() }
+          ?: defaultBuilderProjects()
+      } else {
+        defaultBuilderProjects()
+      }
+      _connectors.value = if (root.has("connectors")) {
+        val loadedConn = root.optJSONArray("connectors")?.let(::jsonToConnectors).orEmpty()
+        if (loadedConn.isEmpty()) BuiltInCatalog.builtInConnectors else {
+          val existingIds = loadedConn.map { it.id }.toSet()
+          loadedConn + BuiltInCatalog.builtInConnectors.filter { it.id !in existingIds }
+        }
+      } else {
+        BuiltInCatalog.builtInConnectors
+      }
+      _socialAccounts.value = if (root.has("socialAccounts")) {
+        root.optJSONArray("socialAccounts")?.let(::jsonToSocialAccounts).orEmpty()
+      } else {
+        emptyList()
+      }
+      _accountJobs.value = if (root.has("accountJobs")) {
+        root.optJSONArray("accountJobs")?.let(::jsonToAccountJobs).orEmpty()
+      } else {
+        emptyList()
+      }
+      _webhookEvents.value = if (root.has("webhookEvents")) {
+        root.optJSONArray("webhookEvents")?.let(::jsonToWebhookEvents).orEmpty()
+      } else {
+        emptyList()
+      }
+      _cloudRelayConfig.value = root.optJSONObject("cloudRelayConfig")?.let(::jsonToCloudRelay) ?: CloudRelayConfig()
+      migrateCosmicToLegendIfNeeded()
+      migrateAstraDefaultBrainIfNeeded()
+      com.example.services.CosmicAppRuntime.setForceOffline(appContext, _preferences.value.forceOfflineMode)
     }.onFailure {
       seedDefaults()
     }
+  }
+
+  private fun migrateCosmicToLegendIfNeeded() {
+    val migPrefs = appContext.getSharedPreferences("legend_migration_prefs", Context.MODE_PRIVATE)
+    if (migPrefs.getBoolean("legend_v1_migrated", false)) return
+
+    var changed = false
+    val curPrefs = _preferences.value
+    val nextTheme = if (curPrefs.activeThemeId == "cosmic_nebula") "legend_crimson" else curPrefs.activeThemeId
+    val nextPreset = if (curPrefs.animationPreset == "COSMIC") "LEGEND" else curPrefs.animationPreset
+    if (nextTheme != curPrefs.activeThemeId || nextPreset != curPrefs.animationPreset) {
+      _preferences.value = curPrefs.copy(activeThemeId = nextTheme, animationPreset = nextPreset)
+      changed = true
+    }
+
+    val updatedAgents = _agents.value.map { ag ->
+      if (ag.id == "agent_cosmic_default" && ag.name.equals("Cosmic", ignoreCase = true)) {
+        changed = true
+        ag.copy(
+          name = "Legend",
+          wakeWord = if (ag.wakeWord.equals("Cosmic", ignoreCase = true)) "Legend" else ag.wakeWord,
+          voiceName = if (ag.voiceName == "en-US-Standard") "Orus (Deep Male • Natural)" else ag.voiceName,
+        )
+      } else ag
+    }
+    if (changed) {
+      _agents.value = updatedAgents
+      persistAsync()
+    }
+    migPrefs.edit().putBoolean("legend_v1_migrated", true).apply()
+  }
+
+  private fun migrateAstraDefaultBrainIfNeeded() {
+    val migPrefs = appContext.getSharedPreferences("legend_migration_prefs", Context.MODE_PRIVATE)
+    if (migPrefs.getBoolean("astra_brain_v1_migrated", false)) return
+
+    val currentProviders = _providers.value
+    val hasAstra = currentProviders.any { it.resolvedType() == ProviderType.GPT6_ASTRA }
+    if (!hasAstra) {
+      val astraProv = defaultProviders().first()
+      val onlyDefaultGemini = currentProviders.size == 1 && currentProviders.first().id == "prov_gemini_default"
+      val updatedList = if (onlyDefaultGemini) {
+        listOf(astraProv) + currentProviders.map { it.copy(active = false) }
+      } else {
+        listOf(astraProv.copy(active = currentProviders.none { it.active })) + currentProviders
+      }
+      _providers.value = updatedList
+      if (onlyDefaultGemini) {
+        _agents.value = _agents.value.map { ag ->
+          if (ag.providerConfigId == "prov_gemini_default") {
+            ag.copy(
+              providerConfigId = astraProv.id,
+              providerType = ProviderType.GPT6_ASTRA.name,
+              modelId = if (ag.id == "agent_jarvis_ops") "legend-reasoning-max" else "legend-core",
+            )
+          } else ag
+        }
+      }
+      persistAsync()
+    }
+    migPrefs.edit().putBoolean("astra_brain_v1_migrated", true).apply()
   }
 
   private fun seedDefaults() {
@@ -484,17 +725,23 @@ class LocalCosmicRepository(context: Context) {
     _collabMessagesBySession.value = emptyMap()
     _homeWidgets.value = BuiltInCatalog.defaultHomeWidgets
     _routines.value = defaultRoutines()
+    _builderProjects.value = defaultBuilderProjects()
+    _connectors.value = BuiltInCatalog.builtInConnectors
+    _socialAccounts.value = emptyList()
+    _accountJobs.value = emptyList()
+    _webhookEvents.value = emptyList()
+    _cloudRelayConfig.value = CloudRelayConfig()
     _preferences.value = UserPreferences()
     persistAsync()
   }
 
   private fun defaultProviders(): List<ProviderConfig> = listOf(
     ProviderConfig(
-      id = "prov_gemini_default",
-      displayName = "Gemini 2.5 Flash",
-      providerType = ProviderType.GEMINI.name,
-      baseUrl = ProviderType.GEMINI.defaultBaseUrl,
-      selectedModel = "gemini-2.5-flash",
+      id = "prov_astra_default",
+      displayName = "LEGEND",
+      providerType = ProviderType.GPT6_ASTRA.name,
+      baseUrl = ProviderType.GPT6_ASTRA.defaultBaseUrl,
+      selectedModel = "legend-core",
       active = true,
     ),
   )
@@ -514,7 +761,7 @@ class LocalCosmicRepository(context: Context) {
   private fun defaultSessions(): List<ChatSession> = listOf(
     ChatSession(
       id = "chat_welcome",
-      title = "Cosmic AI Workspace",
+      title = "LEGEND Workspace",
       projectId = "proj_general",
       agentId = "agent_cosmic_default",
     ),
@@ -526,8 +773,8 @@ class LocalCosmicRepository(context: Context) {
         id = "msg_welcome_1",
         sessionId = "chat_welcome",
         role = MessageRole.ASSISTANT,
-        agentName = "Cosmic",
-        text = "Welcome back to COSMIC AI! Chat normally to talk with AI or type a device task directly (for example: \"Open YouTube\" or \"Open Wi-Fi settings\"). Open Settings to add API providers, connect Supabase/REST DB, or enable the animated Floating Ball.",
+        agentName = "Legend",
+        text = "Welcome to LEGEND! Chat normally with zero API key setup, inspect files or images, run autonomous plans in LEGEND Hub, or connect your own model endpoints anytime.",
       ),
     ),
   )
@@ -556,6 +803,12 @@ class LocalCosmicRepository(context: Context) {
       put("collabMessages", collabMessagesMapToJson(_collabMessagesBySession.value))
       put("homeWidgets", homeWidgetsToJson(_homeWidgets.value))
       put("routines", routinesToJson(_routines.value))
+      put("builderProjects", builderProjectsToJson(_builderProjects.value))
+      put("connectors", connectorsToJson(_connectors.value))
+      put("socialAccounts", socialAccountsToJson(_socialAccounts.value))
+      put("accountJobs", accountJobsToJson(_accountJobs.value))
+      put("webhookEvents", webhookEventsToJson(_webhookEvents.value))
+      put("cloudRelayConfig", cloudRelayToJson(_cloudRelayConfig.value))
     }.toString()
 
     ioScope.launch {
@@ -569,10 +822,12 @@ class LocalCosmicRepository(context: Context) {
 
   private fun prefsToJson(p: UserPreferences) = JSONObject().apply {
     put("activeThemeId", p.activeThemeId)
+    put("themeAppearanceMode", p.themeAppearanceMode)
     put("activeAgentId", p.activeAgentId)
     put("activeProjectId", p.activeProjectId)
     put("activeSessionId", p.activeSessionId)
     put("activeCollabSessionId", p.activeCollabSessionId)
+    put("activeBuilderProjectId", p.activeBuilderProjectId)
     put("animationPreset", p.animationPreset)
     put("animationSpeed", p.animationSpeed.toDouble())
     put("animationIntensity", p.animationIntensity.toDouble())
@@ -582,23 +837,33 @@ class LocalCosmicRepository(context: Context) {
     put("floatingBallEnabled", p.floatingBallEnabled)
     put("thinkHarderDefault", p.thinkHarderDefault)
     put("useDynamicSystemColor", p.useDynamicSystemColor)
+    put("forceOfflineMode", p.forceOfflineMode)
+    put("reasoningLevel", p.reasoningLevel)
+    put("fallbackChainEnabled", p.fallbackChainEnabled)
+    put("fineTuneEndpointUrl", p.fineTuneEndpointUrl)
   }
 
   private fun jsonToPrefs(o: JSONObject) = UserPreferences(
-    activeThemeId = o.optString("activeThemeId", "cosmic_nebula"),
+    activeThemeId = o.optString("activeThemeId", "legend_crimson"),
+    themeAppearanceMode = o.optString("themeAppearanceMode", ThemeAppearanceMode.SYSTEM.name),
     activeAgentId = o.optString("activeAgentId", "agent_cosmic_default"),
     activeProjectId = o.optString("activeProjectId", "proj_general"),
     activeSessionId = o.optString("activeSessionId", "chat_welcome"),
     activeCollabSessionId = o.optString("activeCollabSessionId", "collab_welcome"),
-    animationPreset = o.optString("animationPreset", "COSMIC"),
+    activeBuilderProjectId = o.optString("activeBuilderProjectId", "builder_welcome"),
+    animationPreset = o.optString("animationPreset", "LEGEND"),
     animationSpeed = o.optDouble("animationSpeed", 1.0).toFloat(),
-    animationIntensity = o.optDouble("animationIntensity", 0.85).toFloat(),
+    animationIntensity = o.optDouble("animationIntensity", 0.95).toFloat(),
     customMediaUri = o.optString("customMediaUri", ""),
     chatBackgroundUri = o.optString("chatBackgroundUri", ""),
     fontScale = o.optDouble("fontScale", 1.0).toFloat(),
     floatingBallEnabled = o.optBoolean("floatingBallEnabled", false),
     thinkHarderDefault = o.optBoolean("thinkHarderDefault", false),
     useDynamicSystemColor = o.optBoolean("useDynamicSystemColor", false),
+    forceOfflineMode = o.optBoolean("forceOfflineMode", false),
+    reasoningLevel = ReasoningLevel.safeValueOf(o.optString("reasoningLevel", ReasoningLevel.HIGH.name)).name,
+    fallbackChainEnabled = o.optBoolean("fallbackChainEnabled", true),
+    fineTuneEndpointUrl = o.optString("fineTuneEndpointUrl", ""),
   )
 
   private fun providersToJson(list: List<ProviderConfig>) = JSONArray().apply {
@@ -617,12 +882,20 @@ class LocalCosmicRepository(context: Context) {
 
   private fun jsonToProviders(arr: JSONArray): List<ProviderConfig> = (0 until arr.length()).mapNotNull { i ->
     val o = arr.optJSONObject(i) ?: return@mapNotNull null
+    val rawDisplayName = o.optString("displayName", "AI Provider")
+    val rawModel = o.optString("selectedModel", "legend-core")
+    val rawBase = o.optString("baseUrl", ProviderType.GPT6_ASTRA.defaultBaseUrl)
     ProviderConfig(
       id = o.optString("id"),
-      displayName = o.optString("displayName", "AI Provider"),
-      providerType = o.optString("providerType", ProviderType.GEMINI.name),
-      baseUrl = o.optString("baseUrl", ProviderType.GEMINI.defaultBaseUrl),
-      selectedModel = o.optString("selectedModel", "gemini-2.5-flash"),
+      displayName = if (rawDisplayName == "GPT-6 Astra Brain" || rawDisplayName == "LEGEND Brain") "LEGEND" else rawDisplayName,
+      providerType = o.optString("providerType", ProviderType.GPT6_ASTRA.name),
+      baseUrl = if (rawBase == "local://astra-brain" || rawBase == "local://legend-brain") ProviderType.GPT6_ASTRA.defaultBaseUrl else rawBase,
+      selectedModel = when (rawModel) {
+        "gpt-6-astra", "legend-brain" -> "legend-core"
+        "astra-reasoning-max" -> "legend-reasoning-max"
+        "astra-vision-pro" -> "legend-vision-pro"
+        else -> rawModel
+      },
       active = o.optBoolean("active", false),
       temperature = o.optDouble("temperature", 0.7).toFloat(),
     )
@@ -674,23 +947,40 @@ class LocalCosmicRepository(context: Context) {
         put("wakeWord", a.wakeWord)
         put("voiceName", a.voiceName)
         put("active", a.active)
+        put("allowWebSearch", a.allowWebSearch)
+        put("allowTerminalCodex", a.allowTerminalCodex)
+        put("specialistRole", a.specialistRole)
+        put("enableSharedBrainMemory", a.enableSharedBrainMemory)
       })
     }
   }
 
   private fun jsonToAgents(arr: JSONArray): List<AgentProfile> = (0 until arr.length()).mapNotNull { i ->
     val o = arr.optJSONObject(i) ?: return@mapNotNull null
+    val rawModel = o.optString("modelId", "legend-core")
+    val rawPersonality = o.optString("personality", "")
     AgentProfile(
       id = o.optString("id"),
-      name = o.optString("name", "Cosmic"),
-      avatarKey = o.optString("avatarKey", "orb_cyan"),
-      providerConfigId = o.optString("providerConfigId", ""),
-      providerType = o.optString("providerType", ProviderType.GEMINI.name),
-      modelId = o.optString("modelId", "gemini-2.5-flash"),
-      personality = o.optString("personality", ""),
-      wakeWord = o.optString("wakeWord", "Cosmic"),
-      voiceName = o.optString("voiceName", "en-US-Standard"),
+      name = o.optString("name", "Legend"),
+      avatarKey = o.optString("avatarKey", "orb_crimson"),
+      providerConfigId = o.optString("providerConfigId", "prov_astra_default"),
+      providerType = o.optString("providerType", ProviderType.GPT6_ASTRA.name),
+      modelId = when (rawModel) {
+        "gpt-6-astra", "legend-brain" -> "legend-core"
+        "astra-reasoning-max" -> "legend-reasoning-max"
+        "astra-vision-pro" -> "legend-vision-pro"
+        else -> rawModel
+      },
+      personality = rawPersonality
+        .replace("GPT-6 Astra Brain", "LEGEND")
+        .replace("LEGEND Brain", "LEGEND"),
+      wakeWord = o.optString("wakeWord", "Legend"),
+      voiceName = o.optString("voiceName", "Orus (Deep Male • Natural)"),
       active = o.optBoolean("active", true),
+      allowWebSearch = o.optBoolean("allowWebSearch", true),
+      allowTerminalCodex = o.optBoolean("allowTerminalCodex", true),
+      specialistRole = SpecialistAgentRole.safeValueOf(o.optString("specialistRole", SpecialistAgentRole.MAIN_INTELLIGENCE.name)).name,
+      enableSharedBrainMemory = o.optBoolean("enableSharedBrainMemory", true),
     )
   }
 
@@ -756,7 +1046,7 @@ class LocalCosmicRepository(context: Context) {
     val o = arr.optJSONObject(i) ?: return@mapNotNull null
     ChatSession(
       id = o.optString("id"),
-      title = o.optString("title", "Cosmic Chat"),
+      title = o.optString("title", "LEGEND Chat"),
       projectId = o.optString("projectId", "proj_general"),
       agentId = o.optString("agentId", "agent_cosmic_default"),
       updatedAtMs = o.optLong("updatedAtMs", System.currentTimeMillis()),
@@ -776,6 +1066,11 @@ class LocalCosmicRepository(context: Context) {
           put("createdAtMs", m.createdAtMs)
           put("attachmentNames", JSONArray(m.attachmentNames))
           put("isTaskLog", m.isTaskLog)
+          put("generatedFilePath", m.generatedFilePath)
+          put("generatedFileName", m.generatedFileName)
+          put("generatedMediaMime", m.generatedMediaMime)
+          put("toolTraceSummary", m.toolTraceSummary)
+          put("builderProjectId", m.builderProjectId)
         })
       }
       put(sid, arr)
@@ -795,10 +1090,15 @@ class LocalCosmicRepository(context: Context) {
           sessionId = o.optString("sessionId", sid),
           role = runCatching { MessageRole.valueOf(o.optString("role", "ASSISTANT")) }.getOrDefault(MessageRole.ASSISTANT),
           text = o.optString("text", ""),
-          agentName = o.optString("agentName", "Cosmic"),
+          agentName = o.optString("agentName", "Legend"),
           createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
           attachmentNames = names,
           isTaskLog = o.optBoolean("isTaskLog", false),
+          generatedFilePath = o.optString("generatedFilePath", ""),
+          generatedFileName = o.optString("generatedFileName", ""),
+          generatedMediaMime = o.optString("generatedMediaMime", ""),
+          toolTraceSummary = o.optString("toolTraceSummary", ""),
+          builderProjectId = o.optString("builderProjectId", ""),
         )
       }
       out[sid] = list
@@ -846,6 +1146,9 @@ class LocalCosmicRepository(context: Context) {
           put("modelId", m.modelId)
           put("text", m.text)
           put("createdAtMs", m.createdAtMs)
+          put("generatedFilePath", m.generatedFilePath)
+          put("generatedFileName", m.generatedFileName)
+          put("generatedMediaMime", m.generatedMediaMime)
         })
       }
       put(sid, arr)
@@ -867,6 +1170,9 @@ class LocalCosmicRepository(context: Context) {
           modelId = o.optString("modelId", ""),
           text = o.optString("text", ""),
           createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+          generatedFilePath = o.optString("generatedFilePath", ""),
+          generatedFileName = o.optString("generatedFileName", ""),
+          generatedMediaMime = o.optString("generatedMediaMime", ""),
         )
       }
       out[sid] = list
@@ -976,6 +1282,402 @@ class LocalCosmicRepository(context: Context) {
       lastRunMs = o.optLong("lastRunMs", 0L),
     )
   }
+
+  private fun defaultBuilderProjects(): List<AppBuilderProject> = listOf(
+    AppBuilderProject(
+      id = "builder_welcome",
+      name = "LEGEND Builder Studio",
+      packageName = "com.legend.builder.welcome",
+      targetType = BuilderTargetType.ANDROID_APK.name,
+      agentId = "agent_cosmic_default",
+      description = "Describe any Android APK app or Web App and watch any agent build, preview & test it.",
+      messages = listOf(
+        BuilderMessage(
+          role = MessageRole.ASSISTANT,
+          agentName = "LEGEND Builder",
+          text = "Welcome to Application Builder! Tell me what Android app or Web App to build (for example: 'Build a sleek Expense Tracker APK app with charts and dark mode' or 'Ek Tic Tac Toe game app banao'), then switch to Preview or APK tabs to test & export.",
+        ),
+      ),
+    ),
+  )
+
+  private fun builderProjectsToJson(list: List<AppBuilderProject>) = JSONArray().apply {
+    list.take(25).forEach { p ->
+      put(JSONObject().apply {
+        put("id", p.id)
+        put("name", p.name)
+        put("packageName", p.packageName)
+        put("targetType", p.targetType)
+        put("agentId", p.agentId)
+        put("description", p.description)
+        put("previewHtml", p.previewHtml)
+        put("exportedZipPath", p.exportedZipPath)
+        put("builtApkPath", p.builtApkPath)
+        put("buildLogSteps", JSONArray(p.buildLogSteps))
+        put("updatedAtMs", p.updatedAtMs)
+        put("files", JSONArray().apply {
+          p.files.forEach { f ->
+            put(JSONObject().apply {
+              put("path", f.path)
+              put("content", f.content)
+            })
+          }
+        })
+        put("messages", JSONArray().apply {
+          p.messages.takeLast(80).forEach { m ->
+            put(JSONObject().apply {
+              put("id", m.id)
+              put("role", m.role.name)
+              put("agentName", m.agentName)
+              put("text", m.text)
+              put("createdAtMs", m.createdAtMs)
+            })
+          }
+        })
+        p.lastTestReport?.let { tr ->
+          put("lastTestReport", JSONObject().apply {
+            put("passed", tr.passed)
+            put("scoreLabel", tr.scoreLabel)
+            put("checks", JSONArray(tr.checks))
+            put("testedAtMs", tr.testedAtMs)
+          })
+        }
+      })
+    }
+  }
+
+  private fun jsonToBuilderProjects(arr: JSONArray): List<AppBuilderProject> = (0 until arr.length()).mapNotNull { i ->
+    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+    val filesArr = o.optJSONArray("files")
+    val files = if (filesArr != null) {
+      (0 until filesArr.length()).mapNotNull { j ->
+        val fo = filesArr.optJSONObject(j) ?: return@mapNotNull null
+        BuilderProjectFile(path = fo.optString("path"), content = fo.optString("content"))
+      }
+    } else emptyList()
+    val msgArr = o.optJSONArray("messages")
+    val msgs = if (msgArr != null) {
+      (0 until msgArr.length()).mapNotNull { j ->
+        val mo = msgArr.optJSONObject(j) ?: return@mapNotNull null
+        BuilderMessage(
+          id = mo.optString("id"),
+          role = runCatching { MessageRole.valueOf(mo.optString("role", "ASSISTANT")) }.getOrDefault(MessageRole.ASSISTANT),
+          agentName = mo.optString("agentName", "Agent"),
+          text = mo.optString("text", ""),
+          createdAtMs = mo.optLong("createdAtMs", System.currentTimeMillis()),
+        )
+      }
+    } else emptyList()
+    val trObj = o.optJSONObject("lastTestReport")
+    val report = trObj?.let { tr ->
+      val cArr = tr.optJSONArray("checks")
+      val checks = if (cArr != null) (0 until cArr.length()).map { idx -> cArr.optString(idx) } else emptyList()
+      BuilderAgentTestReport(
+        passed = tr.optBoolean("passed", false),
+        scoreLabel = tr.optString("scoreLabel", ""),
+        checks = checks,
+        testedAtMs = tr.optLong("testedAtMs", System.currentTimeMillis()),
+      )
+    }
+    val logsArr = o.optJSONArray("buildLogSteps")
+    val logs = if (logsArr != null) (0 until logsArr.length()).mapNotNull { idx -> logsArr.optString(idx).takeIf(String::isNotBlank) } else emptyList()
+    AppBuilderProject(
+      id = o.optString("id"),
+      name = o.optString("name", "Cosmic App"),
+      packageName = o.optString("packageName", "com.cosmic.builder.app"),
+      targetType = o.optString("targetType", BuilderTargetType.ANDROID_APK.name),
+      agentId = o.optString("agentId", "agent_cosmic_default"),
+      description = o.optString("description", ""),
+      files = files,
+      previewHtml = o.optString("previewHtml", ""),
+      messages = msgs,
+      lastTestReport = report,
+      exportedZipPath = o.optString("exportedZipPath", ""),
+      builtApkPath = o.optString("builtApkPath", ""),
+      buildLogSteps = logs,
+      updatedAtMs = o.optLong("updatedAtMs", System.currentTimeMillis()),
+    )
+  }
+
+  private fun connectorsToJson(list: List<ConnectorProfile>) = JSONArray().apply {
+    list.forEach { c ->
+      put(JSONObject().apply {
+        put("id", c.id)
+        put("name", c.name)
+        put("description", c.description)
+        put("kind", c.kind)
+        put("builtinKey", c.builtinKey)
+        put("serverOrAppUrl", c.serverOrAppUrl)
+        put("packageName", c.packageName)
+        put("httpMethod", c.httpMethod)
+        put("customHeaderName", c.customHeaderName)
+        put("accountHandle", c.accountHandle)
+        put("connected", c.connected)
+        put("enabled", c.enabled)
+        put("lastStatusMessage", c.lastStatusMessage)
+        put("cachedSnapshotSummary", c.cachedSnapshotSummary)
+        put("lastSyncedMs", c.lastSyncedMs)
+        put("grantedPermissions", JSONArray(c.grantedPermissions))
+        put("allowedAgentIds", JSONArray(c.allowedAgentIds))
+        put("mcpTools", JSONArray().apply {
+          c.mcpTools.forEach { t ->
+            put(JSONObject().apply {
+              put("name", t.name)
+              put("description", t.description)
+              put("inputSchemaSummary", t.inputSchemaSummary)
+            })
+          }
+        })
+      })
+    }
+  }
+
+  private fun jsonToConnectors(arr: JSONArray): List<ConnectorProfile> = (0 until arr.length()).mapNotNull { i ->
+    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+    val permArr = o.optJSONArray("grantedPermissions")
+    val perms = if (permArr != null) (0 until permArr.length()).mapNotNull { permArr.optString(it).takeIf(String::isNotBlank) } else emptyList()
+    val agArr = o.optJSONArray("allowedAgentIds")
+    val agents = if (agArr != null) (0 until agArr.length()).mapNotNull { agArr.optString(it).takeIf(String::isNotBlank) } else emptyList()
+    val toolsArr = o.optJSONArray("mcpTools")
+    val tools = if (toolsArr != null) {
+      (0 until toolsArr.length()).mapNotNull { j ->
+        val to = toolsArr.optJSONObject(j) ?: return@mapNotNull null
+        val tName = to.optString("name").trim()
+        if (tName.isBlank()) null else McpToolInfo(
+          name = tName,
+          description = to.optString("description", ""),
+          inputSchemaSummary = to.optString("inputSchemaSummary", ""),
+        )
+      }
+    } else emptyList()
+    ConnectorProfile(
+      id = o.optString("id"),
+      name = o.optString("name", "Connector"),
+      description = o.optString("description", ""),
+      kind = o.optString("kind", ConnectorKind.BUILTIN.name),
+      builtinKey = o.optString("builtinKey", ""),
+      serverOrAppUrl = o.optString("serverOrAppUrl", ""),
+      packageName = o.optString("packageName", ""),
+      httpMethod = o.optString("httpMethod", "GET"),
+      customHeaderName = o.optString("customHeaderName", "Authorization"),
+      accountHandle = o.optString("accountHandle", ""),
+      connected = o.optBoolean("connected", false),
+      enabled = o.optBoolean("enabled", true),
+      lastStatusMessage = o.optString("lastStatusMessage", "Not connected yet"),
+      cachedSnapshotSummary = o.optString("cachedSnapshotSummary", ""),
+      lastSyncedMs = o.optLong("lastSyncedMs", 0L),
+      grantedPermissions = perms,
+      allowedAgentIds = agents,
+      mcpTools = tools,
+    )
+  }
+
+  private fun socialAccountsToJson(list: List<SocialAccountProfile>) = JSONArray().apply {
+    list.forEach { a ->
+      put(JSONObject().apply {
+        put("id", a.id)
+        put("platform", a.platform)
+        put("customName", a.customName)
+        put("accountHandle", a.accountHandle)
+        put("externalAccountId", a.externalAccountId)
+        put("authMethod", a.authMethod)
+        put("apiBaseUrl", a.apiBaseUrl)
+        put("webUrl", a.webUrl)
+        put("oauthClientId", a.oauthClientId)
+        put("oauthScopes", JSONArray(a.oauthScopes))
+        put("oauthVerified", a.oauthVerified)
+        put("tokenExpiresAtMs", a.tokenExpiresAtMs)
+        put("webhookUrl", a.webhookUrl)
+        put("profileBio", a.profileBio)
+        put("followersCount", a.followersCount)
+        put("assignedAgentId", a.assignedAgentId)
+        put("brandVoicePrompt", a.brandVoicePrompt)
+        put("connected", a.connected)
+        put("enabled", a.enabled)
+        put("statusMessage", a.statusMessage)
+        put("allowCreatePosts", a.allowCreatePosts)
+        put("allowChatDm", a.allowChatDm)
+        put("allowAutoReply", a.allowAutoReply)
+        put("allowPromptControl", a.allowPromptControl)
+        put("allowProfileManage", a.allowProfileManage)
+        put("allowSchedulePosts", a.allowSchedulePosts)
+        put("autoReplyActive", a.autoReplyActive)
+        put("lastHandledAtMs", a.lastHandledAtMs)
+        put("recentLogs", JSONArray().apply {
+          a.recentLogs.take(30).forEach { log ->
+            put(JSONObject().apply {
+              put("id", log.id)
+              put("timestampMs", log.timestampMs)
+              put("actionType", log.actionType)
+              put("summary", log.summary)
+              put("success", log.success)
+              put("externalId", log.externalId)
+              put("httpStatus", log.httpStatus)
+              put("actorAgentName", log.actorAgentName)
+            })
+          }
+        })
+      })
+    }
+  }
+
+  private fun jsonToSocialAccounts(arr: JSONArray): List<SocialAccountProfile> = (0 until arr.length()).mapNotNull { i ->
+    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+    val logArr = o.optJSONArray("recentLogs")
+    val logs = if (logArr != null) {
+      (0 until logArr.length()).mapNotNull { j ->
+        val lo = logArr.optJSONObject(j) ?: return@mapNotNull null
+        SocialAccountActionLog(
+          id = lo.optString("id"),
+          timestampMs = lo.optLong("timestampMs", System.currentTimeMillis()),
+          actionType = lo.optString("actionType", "Action"),
+          summary = lo.optString("summary", ""),
+          success = lo.optBoolean("success", true),
+          externalId = lo.optString("externalId", ""),
+          httpStatus = lo.optInt("httpStatus", 0),
+          actorAgentName = lo.optString("actorAgentName", ""),
+        )
+      }
+    } else emptyList()
+    val plat = SocialPlatformType.safeValueOf(o.optString("platform", SocialPlatformType.INSTAGRAM.name))
+    val scopesArr = o.optJSONArray("oauthScopes")
+    val scopes = if (scopesArr != null) {
+      (0 until scopesArr.length()).mapNotNull { idx -> scopesArr.optString(idx).takeIf(String::isNotBlank) }
+    } else plat.defaultScopes
+    SocialAccountProfile(
+      id = o.optString("id"),
+      platform = plat.name,
+      customName = o.optString("customName", ""),
+      accountHandle = o.optString("accountHandle", ""),
+      externalAccountId = o.optString("externalAccountId", ""),
+      authMethod = SocialAuthMethod.safeValueOf(o.optString("authMethod", SocialAuthMethod.OAUTH2_PKCE.name)).name,
+      apiBaseUrl = o.optString("apiBaseUrl", plat.apiBaseUrl),
+      webUrl = o.optString("webUrl", plat.apiBaseUrl),
+      oauthClientId = o.optString("oauthClientId", ""),
+      oauthScopes = scopes,
+      oauthVerified = o.optBoolean("oauthVerified", false),
+      tokenExpiresAtMs = o.optLong("tokenExpiresAtMs", 0L),
+      webhookUrl = o.optString("webhookUrl", ""),
+      profileBio = o.optString("profileBio", ""),
+      followersCount = o.optLong("followersCount", -1L),
+      assignedAgentId = o.optString("assignedAgentId", "agent_cosmic_default"),
+      brandVoicePrompt = o.optString("brandVoicePrompt", ""),
+      connected = o.optBoolean("connected", false),
+      enabled = o.optBoolean("enabled", true),
+      statusMessage = o.optString("statusMessage", "OAuth / API verification required"),
+      allowCreatePosts = o.optBoolean("allowCreatePosts", true),
+      allowChatDm = o.optBoolean("allowChatDm", true),
+      allowAutoReply = o.optBoolean("allowAutoReply", false),
+      allowPromptControl = o.optBoolean("allowPromptControl", true),
+      allowProfileManage = o.optBoolean("allowProfileManage", true),
+      allowSchedulePosts = o.optBoolean("allowSchedulePosts", true),
+      autoReplyActive = o.optBoolean("autoReplyActive", false),
+      lastHandledAtMs = o.optLong("lastHandledAtMs", 0L),
+      recentLogs = logs,
+    )
+  }
+
+  private fun accountJobsToJson(list: List<AccountScheduledJob>) = JSONArray().apply {
+    list.take(80).forEach { j ->
+      put(JSONObject().apply {
+        put("id", j.id)
+        put("accountId", j.accountId)
+        put("platform", j.platform)
+        put("actionType", j.actionType)
+        put("title", j.title)
+        put("contentText", j.contentText)
+        put("mediaUrl", j.mediaUrl)
+        put("recipientId", j.recipientId)
+        put("scheduledAtMs", j.scheduledAtMs)
+        put("status", j.status)
+        put("retryCount", j.retryCount)
+        put("maxRetries", j.maxRetries)
+        put("lastAttemptMs", j.lastAttemptMs)
+        put("lastError", j.lastError)
+        put("externalConfirmationId", j.externalConfirmationId)
+        put("createdAtMs", j.createdAtMs)
+      })
+    }
+  }
+
+  private fun jsonToAccountJobs(arr: JSONArray): List<AccountScheduledJob> = (0 until arr.length()).mapNotNull { i ->
+    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+    AccountScheduledJob(
+      id = o.optString("id"),
+      accountId = o.optString("accountId"),
+      platform = o.optString("platform", SocialPlatformType.INSTAGRAM.name),
+      actionType = o.optString("actionType", "PUBLISH_POST"),
+      title = o.optString("title", ""),
+      contentText = o.optString("contentText", ""),
+      mediaUrl = o.optString("mediaUrl", ""),
+      recipientId = o.optString("recipientId", ""),
+      scheduledAtMs = o.optLong("scheduledAtMs", System.currentTimeMillis()),
+      status = AccountJobStatus.safeValueOf(o.optString("status", AccountJobStatus.PENDING.name)).name,
+      retryCount = o.optInt("retryCount", 0),
+      maxRetries = o.optInt("maxRetries", 3),
+      lastAttemptMs = o.optLong("lastAttemptMs", 0L),
+      lastError = o.optString("lastError", ""),
+      externalConfirmationId = o.optString("externalConfirmationId", ""),
+      createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+    )
+  }
+
+  private fun webhookEventsToJson(list: List<WebhookEventRecord>) = JSONArray().apply {
+    list.take(100).forEach { w ->
+      put(JSONObject().apply {
+        put("id", w.id)
+        put("accountId", w.accountId)
+        put("platform", w.platform)
+        put("senderId", w.senderId)
+        put("senderName", w.senderName)
+        put("conversationId", w.conversationId)
+        put("messageText", w.messageText)
+        put("signatureVerified", w.signatureVerified)
+        put("aiReplyText", w.aiReplyText)
+        put("replyExternalId", w.replyExternalId)
+        put("status", w.status)
+        put("receivedAtMs", w.receivedAtMs)
+      })
+    }
+  }
+
+  private fun jsonToWebhookEvents(arr: JSONArray): List<WebhookEventRecord> = (0 until arr.length()).mapNotNull { i ->
+    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+    WebhookEventRecord(
+      id = o.optString("id"),
+      accountId = o.optString("accountId"),
+      platform = o.optString("platform", SocialPlatformType.INSTAGRAM.name),
+      senderId = o.optString("senderId", ""),
+      senderName = o.optString("senderName", ""),
+      conversationId = o.optString("conversationId", ""),
+      messageText = o.optString("messageText", ""),
+      signatureVerified = o.optBoolean("signatureVerified", false),
+      aiReplyText = o.optString("aiReplyText", ""),
+      replyExternalId = o.optString("replyExternalId", ""),
+      status = o.optString("status", "RECEIVED"),
+      receivedAtMs = o.optLong("receivedAtMs", System.currentTimeMillis()),
+    )
+  }
+
+  private fun cloudRelayToJson(c: CloudRelayConfig) = JSONObject().apply {
+    put("relayBaseUrl", c.relayBaseUrl)
+    put("enabled", c.enabled)
+    put("autoSyncJobs", c.autoSyncJobs)
+    put("autoProcessWebhooks", c.autoProcessWebhooks)
+    put("workerRegion", c.workerRegion)
+    put("lastSyncedMs", c.lastSyncedMs)
+    put("lastHeartbeatStatus", c.lastHeartbeatStatus)
+  }
+
+  private fun jsonToCloudRelay(o: JSONObject) = CloudRelayConfig(
+    relayBaseUrl = o.optString("relayBaseUrl", ""),
+    enabled = o.optBoolean("enabled", false),
+    autoSyncJobs = o.optBoolean("autoSyncJobs", true),
+    autoProcessWebhooks = o.optBoolean("autoProcessWebhooks", true),
+    workerRegion = o.optString("workerRegion", "Cloudflare / Cloud Edge"),
+    lastSyncedMs = o.optLong("lastSyncedMs", 0L),
+    lastHeartbeatStatus = o.optString("lastHeartbeatStatus", "Not configured — add your Cloud Worker URL for 24/7 phone-off automation"),
+  )
 
   companion object {
     const val DEFAULT_LOCAL_DB_ID = "db_local_mobile"

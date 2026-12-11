@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">COSMIC AI</string>
-    <string name="accessibility_service_description">Optional device task assistant for COSMIC AI to inspect screen controls, tap targets, and scroll pages when executing user tasks.</string>
+    <string name="app_name">LEGEND</string>
+    <string name="accessibility_service_description">Optional device task assistant for LEGEND to inspect screen controls, tap targets, and scroll pages when executing user tasks.</string>
     <string name="error_message_invalid_email">Please enter a valid API endpoint or key.</string>
 </resources>

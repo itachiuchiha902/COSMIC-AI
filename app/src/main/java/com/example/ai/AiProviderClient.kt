@@ -36,6 +36,9 @@ class AiProviderClient(
     .writeTimeout(30, TimeUnit.SECONDS)
     .build()
 
+  fun hasSavedKey(providerId: String): Boolean =
+    providerId.isNotBlank() && keyVault.getSecret(providerId).isNotBlank()
+
   suspend fun testConnection(
     providerType: ProviderType,
     apiKey: String,
@@ -45,14 +48,19 @@ class AiProviderClient(
     val cleanKey = apiKey.trim()
     val cleanBase = baseUrl.trim().ifBlank { providerType.defaultBaseUrl }.trimEnd('/')
     val cleanModel = modelId.trim().ifBlank { providerType.defaultModels.first() }
-    if (cleanKey.isBlank()) {
-      return@withContext Result.failure(IllegalArgumentException("API Key is required."))
+
+    if (providerType == ProviderType.GPT6_ASTRA && (cleanBase.startsWith("local://") || cleanKey.isBlank())) {
+      return@withContext Result.success("Built-in LEGEND ready ($cleanModel) — zero API key required.")
+    }
+
+    if (providerType != ProviderType.LOCAL_GGUF && cleanKey.isBlank()) {
+      return@withContext Result.failure(IllegalArgumentException("API Key is required for ${providerType.label}."))
     }
 
     runCatching {
       val reply = executeSingleTurn(
         providerType = providerType,
-        apiKey = cleanKey,
+        apiKey = cleanKey.ifBlank { "local-gguf" },
         baseUrl = cleanBase,
         modelId = cleanModel,
         systemPrompt = "Reply with only: Connected.",
@@ -73,19 +81,26 @@ class AiProviderClient(
   ): Flow<StreamChunk> = flow {
     val type = provider.resolvedType()
     val apiKey = keyVault.getSecret(provider.id)
-    if (apiKey.isBlank()) {
+    val base = provider.baseUrl.ifBlank { type.defaultBaseUrl }.trimEnd('/')
+    val model = provider.selectedModel.ifBlank { type.defaultModels.first() }
+
+    if (type == ProviderType.GPT6_ASTRA && (apiKey.isBlank() || base.startsWith("local://"))) {
+      emit(StreamChunk.Failed("LEGEND external API endpoint not configured; routing through built-in LEGEND."))
+      return@flow
+    }
+
+    if (type != ProviderType.LOCAL_GGUF && apiKey.isBlank()) {
       emit(StreamChunk.Failed("No API key saved for ${provider.displayName}. Open Settings -> AI Providers to add your key."))
       return@flow
     }
 
-    val base = provider.baseUrl.ifBlank { type.defaultBaseUrl }.trimEnd('/')
-    val model = provider.selectedModel.ifBlank { type.defaultModels.first() }
-
     try {
-      if (type == ProviderType.OPENAI || type == ProviderType.META_LLAMA || type == ProviderType.CUSTOM) {
+      if (type == ProviderType.OPENAI || type == ProviderType.META_LLAMA || type == ProviderType.CUSTOM ||
+        type == ProviderType.LOCAL_GGUF || type == ProviderType.GPT6_ASTRA
+      ) {
         val full = streamOpenAiCompatible(
           baseUrl = base,
-          apiKey = apiKey,
+          apiKey = apiKey.ifBlank { "local-gguf" },
           modelId = model,
           systemPrompt = systemPrompt,
           history = history,
@@ -119,16 +134,21 @@ class AiProviderClient(
     systemPrompt: String,
     userPrompt: String,
   ): Result<String> = withContext(Dispatchers.IO) {
+    val type = provider.resolvedType()
     val apiKey = keyVault.getSecret(provider.id)
-    if (apiKey.isBlank()) {
+    val base = provider.baseUrl.ifBlank { type.defaultBaseUrl }.trimEnd('/')
+    if (type == ProviderType.GPT6_ASTRA && (apiKey.isBlank() || base.startsWith("local://"))) {
+      return@withContext Result.failure(IllegalStateException("LEGEND using built-in local mode (no external key)."))
+    }
+    if (type != ProviderType.LOCAL_GGUF && apiKey.isBlank()) {
       return@withContext Result.failure(IllegalStateException("Add an API key in Settings -> AI Providers first."))
     }
     runCatching {
       executeSingleTurn(
-        providerType = provider.resolvedType(),
-        apiKey = apiKey,
-        baseUrl = provider.baseUrl.ifBlank { provider.resolvedType().defaultBaseUrl }.trimEnd('/'),
-        modelId = provider.selectedModel.ifBlank { provider.resolvedType().defaultModels.first() },
+        providerType = type,
+        apiKey = apiKey.ifBlank { "local-gguf" },
+        baseUrl = base,
+        modelId = provider.selectedModel.ifBlank { type.defaultModels.first() },
         systemPrompt = systemPrompt,
         history = emptyList(),
         userPrompt = userPrompt,
@@ -143,12 +163,16 @@ class AiProviderClient(
     userPrompt: String,
     imageBase64: String?,
   ): Result<String> = withContext(Dispatchers.IO) {
+    val type = provider.resolvedType()
     val apiKey = keyVault.getSecret(provider.id)
-    if (apiKey.isBlank()) {
+    val base = provider.baseUrl.ifBlank { type.defaultBaseUrl }.trimEnd('/')
+    if (type == ProviderType.GPT6_ASTRA && (apiKey.isBlank() || base.startsWith("local://"))) {
+      return@withContext Result.failure(IllegalStateException("LEGEND using built-in local mode (no external key)."))
+    }
+    if (type != ProviderType.LOCAL_GGUF && apiKey.isBlank()) {
       return@withContext Result.failure(IllegalStateException("Add an API key in Settings -> AI Providers first."))
     }
-    val type = provider.resolvedType()
-    val base = provider.baseUrl.ifBlank { type.defaultBaseUrl }.trimEnd('/')
+    val effectiveKey = apiKey.ifBlank { "local-gguf" }
     val model = provider.selectedModel.ifBlank { type.defaultModels.first() }
     val useImage = !imageBase64.isNullOrBlank() && supportsVision(type, model)
     val attachments = if (useImage) {
@@ -165,7 +189,7 @@ class AiProviderClient(
     val firstAttempt = runCatching {
       executeSingleTurn(
         providerType = type,
-        apiKey = apiKey,
+        apiKey = effectiveKey,
         baseUrl = base,
         modelId = model,
         systemPrompt = systemPrompt,
@@ -181,7 +205,7 @@ class AiProviderClient(
     runCatching {
       executeSingleTurn(
         providerType = type,
-        apiKey = apiKey,
+        apiKey = effectiveKey,
         baseUrl = base,
         modelId = model,
         systemPrompt = systemPrompt,
@@ -195,11 +219,12 @@ class AiProviderClient(
   private fun supportsVision(type: ProviderType, modelId: String): Boolean {
     val m = modelId.lowercase()
     return when (type) {
+      ProviderType.GPT6_ASTRA -> true
       ProviderType.GEMINI -> true
       ProviderType.ANTHROPIC -> m.contains("claude-3") || m.contains("claude-4") || m.contains("sonnet") || m.contains("opus") || m.contains("haiku")
       ProviderType.OPENAI -> m.contains("gpt-4o") || m.contains("gpt-4.1") || m.contains("gpt-4-turbo") || m.contains("o1") || m.contains("o3") || m.contains("o4") || m.contains("vision")
-      ProviderType.META_LLAMA, ProviderType.CUSTOM ->
-        m.contains("vision") || m.contains("vl") || m.contains("gpt-4o") || m.contains("gemini") || m.contains("claude") || m.contains("gemma-3") || m.contains("pixtral")
+      ProviderType.LOCAL_GGUF, ProviderType.META_LLAMA, ProviderType.CUSTOM ->
+        m.contains("vision") || m.contains("vl") || m.contains("llava") || m.contains("gpt-4o") || m.contains("gemini") || m.contains("claude") || m.contains("gemma-3") || m.contains("pixtral")
     }
   }
 
@@ -269,7 +294,11 @@ class AiProviderClient(
     return when (type) {
       ProviderType.GEMINI -> callGemini(baseUrl, apiKey, modelId, systemPrompt, history, userPrompt, attachments)
       ProviderType.ANTHROPIC -> callAnthropic(baseUrl, apiKey, modelId, systemPrompt, history, userPrompt, attachments)
-      ProviderType.OPENAI, ProviderType.META_LLAMA, ProviderType.CUSTOM ->
+      ProviderType.GPT6_ASTRA,
+      ProviderType.OPENAI,
+      ProviderType.META_LLAMA,
+      ProviderType.LOCAL_GGUF,
+      ProviderType.CUSTOM ->
         callOpenAiNonStream(baseUrl, apiKey, modelId, systemPrompt, history, userPrompt, attachments)
     }
   }
@@ -377,7 +406,7 @@ class AiProviderClient(
 
     val payload = JSONObject().apply {
       put("model", modelId)
-      put("max_tokens", 1024)
+      put("max_tokens", 8192)
       if (systemPrompt.isNotBlank()) put("system", systemPrompt)
       put("messages", messages)
     }

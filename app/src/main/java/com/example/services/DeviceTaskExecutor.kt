@@ -4,8 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
+import android.os.StatFs
+import android.provider.AlarmClock
 import android.provider.Settings
+import android.view.KeyEvent
+import com.example.files.CommandMediaRouter
 import java.net.URLEncoder
 import java.util.Locale
 
@@ -15,6 +21,9 @@ data class TaskExecutionResult(
   val requiresAutonomousLoop: Boolean = false,
   val isScreenReadRequest: Boolean = false,
   val isSingleStepControl: Boolean = false,
+  val isFileCreateRequest: Boolean = false,
+  val isVideoGenRequest: Boolean = false,
+  val isAppBuildRequest: Boolean = false,
 )
 
 class DeviceTaskExecutor(private val context: Context) {
@@ -109,6 +118,8 @@ class DeviceTaskExecutor(private val context: Context) {
       listOf("call ", "baat"),
       listOf("scroll", "swipe"),
       listOf("tap ", "click ", "dabao"),
+      listOf("play ", "like ", "subscribe", "follow "),
+      listOf("alarm", "timer", "volume", "music"),
     )
     val matchedGroups = actionVerbGroups.count { group -> group.any { lower.contains(it) } }
     val hasConnector = sequenceConnectors.any { lower.contains(it) }
@@ -164,6 +175,12 @@ class DeviceTaskExecutor(private val context: Context) {
   fun looksLikeDeviceTask(prompt: String): Boolean {
     val lower = prompt.trim().lowercase(Locale.ROOT)
     if (lower.isBlank()) return false
+    if (CommandMediaRouter.detectVideoGenerationCommand(prompt) != null ||
+      CommandMediaRouter.detectAppBuildCommand(prompt) != null ||
+      CommandMediaRouter.detectFileCreationCommand(prompt) != null
+    ) {
+      return false
+    }
     if (looksLikeScreenRead(prompt) ||
       looksLikeCallTalkCommand(prompt) ||
       looksLikeComplexMultiStepTask(prompt) ||
@@ -179,6 +196,10 @@ class DeviceTaskExecutor(private val context: Context) {
       "scroll down", "scroll up", "neeche scroll", "upar scroll",
       "go back", "back jao", "go home", "home screen",
       "stop task", "ruko", "band karo",
+      "set alarm", "alarm lagao", "set timer", "timer lagao",
+      "volume up", "volume down", "awaaz badhao", "awaaz kam",
+      "pause music", "next song", "previous song",
+      "check battery", "battery kitni", "battery status", "check storage", "phone storage", "free space",
     )
     return triggers.any { lower.contains(it) }
   }
@@ -204,6 +225,18 @@ class DeviceTaskExecutor(private val context: Context) {
       return TaskExecutionResult(true, if (ok) "Flashlight turned OFF." else "Flashlight unavailable on this device.")
     }
 
+    if (CommandMediaRouter.detectVideoGenerationCommand(trimmed) != null) {
+      return TaskExecutionResult(handled = false, summary = "", isVideoGenRequest = true)
+    }
+
+    if (CommandMediaRouter.detectAppBuildCommand(trimmed) != null) {
+      return TaskExecutionResult(handled = false, summary = "", isAppBuildRequest = true)
+    }
+
+    if (CommandMediaRouter.detectFileCreationCommand(trimmed) != null) {
+      return TaskExecutionResult(handled = false, summary = "", isFileCreateRequest = true)
+    }
+
     if (looksLikeScreenRead(trimmed)) {
       return TaskExecutionResult(handled = false, summary = "", isScreenReadRequest = true)
     }
@@ -221,6 +254,9 @@ class DeviceTaskExecutor(private val context: Context) {
         isSingleStepControl = false,
       )
     }
+
+    // Offline single-shot Alarm, Timer, Media, Volume, Battery & Storage controls
+    tryExecuteOfflineSystemUtility(trimmed, lower)?.let { return it }
 
     if (lower.contains("call pe baat") || lower.contains("call par baat") || lower.contains("talk on call")) {
       if (lower.contains("stop") || lower.contains("band")) {
@@ -388,6 +424,128 @@ class DeviceTaskExecutor(private val context: Context) {
     }
 
     return TaskExecutionResult(handled = false, summary = "")
+  }
+
+  fun tryExecuteOfflineSystemUtility(trimmed: String, lower: String): TaskExecutionResult? {
+    // 1. Alarm setup
+    if (lower.contains("alarm")) {
+      val timeMatch = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm|baje)?").find(lower)
+      var hour = timeMatch?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 23) ?: 7
+      val minute = timeMatch?.groupValues?.getOrNull(2)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+      val mer = timeMatch?.groupValues?.getOrNull(3).orEmpty()
+      if (mer == "pm" && hour in 1..11) hour += 12
+      if (mer == "am" && hour == 12) hour = 0
+      val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+        putExtra(AlarmClock.EXTRA_HOUR, hour)
+        putExtra(AlarmClock.EXTRA_MINUTES, minute)
+        putExtra(AlarmClock.EXTRA_MESSAGE, "LEGEND Alarm")
+        putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      val launched = runCatching { context.startActivity(intent); true }.getOrDefault(false)
+      val formatted = String.format(Locale.US, "%02d:%02d", hour, minute)
+      return TaskExecutionResult(true, if (launched) "Set alarm for $formatted." else "Opened Clock to set alarm for $formatted.")
+    }
+
+    // 2. Timer setup
+    if (lower.contains("timer")) {
+      val num = Regex("(\\d+)").find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(1) ?: 5
+      val seconds = when {
+        lower.contains("sec") -> num
+        lower.contains("hour") || lower.contains("hr") || lower.contains("ghanta") -> num * 3600
+        else -> num * 60
+      }
+      val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+        putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+        putExtra(AlarmClock.EXTRA_MESSAGE, "LEGEND Timer")
+        putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      runCatching { context.startActivity(intent) }
+      return TaskExecutionResult(true, "Started timer for ${if (seconds >= 60) "${seconds / 60} min" else "$seconds sec"}.")
+    }
+
+    // 3. Volume controls
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    if (audio != null) {
+      when {
+        lower.contains("volume up") || lower.contains("awaaz badha") || lower.contains("sound badha") -> {
+          audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+          return TaskExecutionResult(true, "Increased media volume.")
+        }
+        lower.contains("volume down") || lower.contains("awaaz kam") || lower.contains("sound kam") -> {
+          audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+          return TaskExecutionResult(true, "Decreased media volume.")
+        }
+        lower == "mute phone" || lower == "mute" || lower == "silent karo" -> {
+          audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+          return TaskExecutionResult(true, "Muted media volume.")
+        }
+        lower == "unmute phone" || lower == "unmute" -> {
+          audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
+          return TaskExecutionResult(true, "Unmuted media volume.")
+        }
+        lower == "pause music" || lower == "pause song" || lower == "music band karo" || lower == "gana roko" -> {
+          audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
+          audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
+          return TaskExecutionResult(true, "Paused media playback.")
+        }
+        lower == "play music" || lower == "resume music" || lower == "gana chalao" -> {
+          audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
+          audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
+          return TaskExecutionResult(true, "Resumed media playback.")
+        }
+        lower == "next song" || lower == "next track" || lower == "agla gana" -> {
+          audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT))
+          audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_NEXT))
+          return TaskExecutionResult(true, "Skipped to next track.")
+        }
+        lower == "previous song" || lower == "pichla gana" -> {
+          audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+          audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+          return TaskExecutionResult(true, "Returned to previous track.")
+        }
+      }
+    }
+
+    // 4. Live Battery & Storage inspection
+    if (lower.contains("battery") && (lower.contains("check") || lower.contains("kitni") || lower.contains("percent") || lower.contains("status") || lower.contains("level"))) {
+      val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+      val level = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+      val charging = bm?.isCharging == true
+      return TaskExecutionResult(
+        true,
+        if (level >= 0) "Battery: $level% (${if (charging) "Charging" else "On battery"})." else "Battery status unavailable.",
+      )
+    }
+
+    if ((lower.contains("storage") && (lower.contains("check") || lower.contains("kitna") || lower.contains("free") || lower.contains("status") || lower.contains("batao"))) ||
+      lower == "free space"
+    ) {
+      val stat = StatFs(context.filesDir.absolutePath)
+      val availGb = stat.availableBytes / (1024.0 * 1024.0 * 1024.0)
+      val totalGb = stat.totalBytes / (1024.0 * 1024.0 * 1024.0)
+      return TaskExecutionResult(
+        true,
+        String.format(Locale.US, "Device Storage: %.1f GB free out of %.1f GB total.", availGb, totalGb),
+      )
+    }
+
+    // 5. Direct Email Draft
+    val emailMatch = Regex("send email to\\s+(\\S+@\\S+)(?:\\s+(?:about|saying)\\s+(.+))?", RegexOption.IGNORE_CASE).find(trimmed)
+    if (emailMatch != null) {
+      val to = emailMatch.groupValues[1]
+      val body = emailMatch.groupValues[2].trim()
+      val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$to")).apply {
+        putExtra(Intent.EXTRA_SUBJECT, body.take(48).ifBlank { "Hello from LEGEND" })
+        putExtra(Intent.EXTRA_TEXT, body)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      runCatching { context.startActivity(intent) }
+      return TaskExecutionResult(true, "Opened Email compose to $to.")
+    }
+
+    return null
   }
 
   private fun extractAppQuery(prompt: String): String {

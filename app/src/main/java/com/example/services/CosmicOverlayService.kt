@@ -57,15 +57,15 @@ object OverlayStateBridge {
   private val _appearanceTick = MutableStateFlow(0L)
   val appearanceTick: StateFlow<Long> = _appearanceTick.asStateFlow()
 
-  @Volatile private var _primaryColor: Int = Color.parseColor("#38BDF8")
-  @Volatile private var _secondaryColor: Int = Color.parseColor("#A855F7")
-  @Volatile private var _tertiaryColor: Int = Color.parseColor("#2DD4BF")
-  @Volatile private var _surfaceColor: Int = Color.parseColor("#0F172A")
-  @Volatile private var _textColor: Int = Color.parseColor("#F8FAFC")
+  @Volatile private var _primaryColor: Int = Color.parseColor("#FF1E38")
+  @Volatile private var _secondaryColor: Int = Color.parseColor("#FF4D6D")
+  @Volatile private var _tertiaryColor: Int = Color.parseColor("#FF6B57")
+  @Volatile private var _surfaceColor: Int = Color.parseColor("#0E090B")
+  @Volatile private var _textColor: Int = Color.parseColor("#FAFAFA")
 
-  @Volatile private var _preset: AnimationPreset = AnimationPreset.COSMIC
+  @Volatile private var _preset: AnimationPreset = AnimationPreset.LEGEND
   @Volatile private var _speed: Float = 1.0f
-  @Volatile private var _intensity: Float = 0.85f
+  @Volatile private var _intensity: Float = 0.95f
   @Volatile private var _customMediaUri: String = ""
   @Volatile private var _aiBusy: Boolean = false
 
@@ -74,6 +74,7 @@ object OverlayStateBridge {
   var onOpenFloatingAppsPicker: (() -> Unit)? = null
   var onAutomationPassthrough: ((Boolean) -> Unit)? = null
   var onRoutineTriggered: ((com.example.data.model.AutomationRoutine) -> Unit)? = null
+  var onFilesUpdated: (() -> Unit)? = null
 
   fun setRunning(running: Boolean) { _isRunning.value = running }
   fun setError(err: String?) { _lastError.value = err }
@@ -132,6 +133,7 @@ class CosmicOverlayService : Service() {
     super.onCreate()
     windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
     CosmicAppRuntime.restoreOverlayStateFromPrefs(this)
+    com.example.ai.OfflineBrainEngine.warmUp(this)
     ensureNotificationChannel()
   }
 
@@ -233,10 +235,19 @@ class CosmicOverlayService : Service() {
               if (cb != null) {
                 cb.invoke(r)
               } else {
-                val reply = OfflineAssistantEngine.answerOfflineChat(r.taskPrompt, CosmicAppRuntime.getRuntimeAgent(this@CosmicOverlayService))
+                val agent = CosmicAppRuntime.getRuntimeAgent(this@CosmicOverlayService)
+                val prov = CosmicAppRuntime.getRuntimeProvider(this@CosmicOverlayService)
+                val aiClient = CosmicAppRuntime.getAiClient(this@CosmicOverlayService)
+                val reply = if (OfflineAssistantEngine.isOnlineActive(this@CosmicOverlayService) && aiClient.hasSavedKey(prov.id)) {
+                  aiClient.completeOnce(prov, "Execute brief routine: ${r.name}", r.taskPrompt)
+                    .getOrElse { OfflineAssistantEngine.answerOfflineChat(r.taskPrompt, agent, context = this@CosmicOverlayService) }
+                } else {
+                  OfflineAssistantEngine.answerOfflineChat(r.taskPrompt, agent, context = this@CosmicOverlayService)
+                }
                 CosmicAppRuntime.getVoiceEngine(this@CosmicOverlayService).speakForAgent(
                   "${r.name}: $reply",
-                  CosmicAppRuntime.getRuntimeAgent(this@CosmicOverlayService),
+                  agent,
+                  prov,
                 )
               }
             }
@@ -368,7 +379,7 @@ class CosmicOverlayService : Service() {
     val dm = resources.displayMetrics
     val orbSizePx = dp(64f)
     val orb = FloatingOrbView(this).apply {
-      contentDescription = "COSMIC AI Floating Ball"
+      contentDescription = "LEGEND Floating Ball"
       updateAppearance(
         preset = OverlayStateBridge.animationPreset(),
         speed = OverlayStateBridge.animationSpeed(),
@@ -395,6 +406,8 @@ class CosmicOverlayService : Service() {
 
     var startRawX = 0f
     var startRawY = 0f
+    var prevRawX = 0f
+    var prevRawY = 0f
     var startOrbX = 0
     var startOrbY = 0
     var moved = false
@@ -405,14 +418,21 @@ class CosmicOverlayService : Service() {
         MotionEvent.ACTION_DOWN -> {
           startRawX = event.rawX
           startRawY = event.rawY
+          prevRawX = event.rawX
+          prevRawY = event.rawY
           startOrbX = params.x
           startOrbY = params.y
           moved = false
+          orb.notifyPressDown()
           true
         }
         MotionEvent.ACTION_MOVE -> {
           val dx = (event.rawX - startRawX).toInt()
           val dy = (event.rawY - startRawY).toInt()
+          val stepDx = event.rawX - prevRawX
+          val stepDy = event.rawY - prevRawY
+          prevRawX = event.rawX
+          prevRawY = event.rawY
           if (abs(dx) > dp(6f) || abs(dy) > dp(6f)) {
             moved = true
             dismissMenu()
@@ -420,10 +440,12 @@ class CosmicOverlayService : Service() {
           params.x = (startOrbX + dx).coerceIn(0, (curDm.widthPixels - orbSizePx).coerceAtLeast(0))
           params.y = (startOrbY + dy).coerceIn(dp(24f), (curDm.heightPixels - orbSizePx - dp(24f)).coerceAtLeast(dp(24f)))
           runCatching { windowManager.updateViewLayout(orb, params) }
+          orb.notifyDragMovement(stepDx, stepDy)
           repositionVoiceBadge()
           true
         }
         MotionEvent.ACTION_UP -> {
+          orb.notifySnapOrTap()
           if (!moved) {
             toggleMenuBesideOrb()
           } else {
@@ -691,16 +713,43 @@ class CosmicOverlayService : Service() {
     ) { spoken, _ ->
       val taskResult = taskExecutor.tryExecute(spoken)
       if (taskResult.handled) {
-        voiceEngine.speakForAgent(taskResult.summary, CosmicAppRuntime.getRuntimeAgent(this))
+        voiceEngine.speakForAgent(
+          taskResult.summary,
+          CosmicAppRuntime.getRuntimeAgent(this),
+          CosmicAppRuntime.getRuntimeProvider(this),
+        )
         return@startVoiceSession
       }
       val provider = CosmicAppRuntime.getRuntimeProvider(this)
       val agent = CosmicAppRuntime.getRuntimeAgent(this)
+      val hasKey = com.example.data.security.SecureKeyVault(this).hasSecret(provider.id)
       voiceEngine.setTaskRunning(true)
       OverlayStateBridge.setAiBusy(true)
       activeJob?.cancel()
       activeJob = serviceScope.launch {
+        val docEngine = com.example.files.DocumentEngine(this@CosmicOverlayService)
         val reply = when {
+          taskResult.isVideoGenRequest -> {
+            val spec = com.example.files.CommandMediaRouter.detectVideoGenerationCommand(spoken)
+              ?: com.example.files.VideoGenerationSpec(topic = spoken)
+            val outcome = com.example.files.VideoGenerationEngine(this@CosmicOverlayService, docEngine)
+              .generateVideoForAgent(agent, provider, aiClient, spec, hasKey)
+            OverlayStateBridge.onFilesUpdated?.invoke()
+            outcome.fold(
+              onSuccess = { "${agent.name} generated video ${it.record.fileName} and saved it to Files and Movies." },
+              onFailure = { "Could not generate video: ${it.message ?: "encoder unavailable"}" },
+            )
+          }
+          taskResult.isFileCreateRequest -> {
+            val spec = com.example.files.CommandMediaRouter.detectFileCreationCommand(spoken)
+            if (spec != null) {
+              val rec = docEngine.generateAndSaveAgentFile(agent, provider, aiClient, spec, hasKey)
+              OverlayStateBridge.onFilesUpdated?.invoke()
+              "${agent.name} created ${rec.fileName} in your Files Vault and Downloads."
+            } else {
+              "Could not determine file details."
+            }
+          }
           taskResult.isScreenReadRequest -> AutonomousDeviceAgent(this@CosmicOverlayService, aiClient).readCurrentScreen(
             provider = provider,
             agentName = agent.name,
@@ -714,15 +763,19 @@ class CosmicOverlayService : Service() {
             agentName = agent.name,
             onProgress = {},
           )
-          !OfflineAssistantEngine.isNetworkAvailable(this@CosmicOverlayService) -> {
-            OfflineAssistantEngine.answerOfflineChat(spoken, agent)
+          !OfflineAssistantEngine.isOnlineActive(this@CosmicOverlayService) -> {
+            OfflineAssistantEngine.answerOfflineChat(spoken, agent, context = this@CosmicOverlayService)
+          }
+          !hasKey -> {
+            com.example.ai.OnlineWebKnowledgeClient.searchWebAnswer(spoken, agent)
+              ?: OfflineAssistantEngine.answerOfflineChat(spoken, agent, context = this@CosmicOverlayService)
           }
           else -> {
             val liveSnap = if (AccessibilityBridge.connected.value) {
               AccessibilityBridge.getBestScreenSnapshot(preferExternal = true)
             } else null
             val sysPrompt = buildString {
-              append("You are ${agent.name} inside COSMIC AI in live continuous voice mode. Answer concisely in 1 to 3 clear sentences in the same language as the user.")
+              append("You are ${agent.name} inside LEGEND in live continuous voice mode. Answer concisely in 1 to 3 clear sentences in the same language as the user.")
               if (liveSnap != null && liveSnap.promptSummary.isNotBlank()) {
                 append("\n\nLive Phone Screen Context (${liveSnap.packageName.ifBlank { "foreground" }}):\n")
                 append(liveSnap.promptSummary.take(2200))
@@ -733,11 +786,12 @@ class CosmicOverlayService : Service() {
               systemPrompt = sysPrompt,
               userPrompt = spoken,
             ).getOrElse {
-              OfflineAssistantEngine.answerOfflineChat(spoken, agent)
+              com.example.ai.OnlineWebKnowledgeClient.searchWebAnswer(spoken, agent)
+                ?: OfflineAssistantEngine.answerOfflineChat(spoken, agent, context = this@CosmicOverlayService)
             }
           }
         }
-        voiceEngine.speakForAgent(reply, agent)
+        voiceEngine.speakForAgent(reply, agent, provider)
         OverlayStateBridge.setAiBusy(false)
         voiceEngine.setTaskRunning(false)
       }
@@ -841,7 +895,7 @@ class CosmicOverlayService : Service() {
     )
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_cosmic_orb_notif)
-      .setContentTitle("COSMIC AI Floating Ball Active")
+      .setContentTitle("LEGEND Floating Ball Active")
       .setContentText("Tap Floating Ball for Chat, Continuous Voice, or Floating Windows.")
       .setOngoing(true)
       .setContentIntent(openIntent)
@@ -856,7 +910,7 @@ class CosmicOverlayService : Service() {
         nm.createNotificationChannel(
           NotificationChannel(
             CHANNEL_ID,
-            "COSMIC AI Floating Ball",
+            "LEGEND Floating Ball",
             NotificationManager.IMPORTANCE_LOW,
           ),
         )

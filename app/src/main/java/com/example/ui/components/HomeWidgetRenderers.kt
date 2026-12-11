@@ -594,7 +594,7 @@ private fun WebEmbedWidgetContent(widget: HomeWidgetConfig) {
   val safeUrl = remember(widget.webUrl) {
     val u = widget.webUrl.trim()
     when {
-      u.startsWith("http://") || u.startsWith("https://") -> u
+      u.startsWith("http://") || u.startsWith("https://") || u.startsWith("data:") -> u
       u.isNotBlank() -> "https://$u"
       else -> "https://www.google.com"
     }

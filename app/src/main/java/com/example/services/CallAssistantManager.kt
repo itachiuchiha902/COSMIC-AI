@@ -187,13 +187,17 @@ object CallAssistantManager {
           append("User's call instruction: $instruction\n")
           append("Speak naturally, warmly, and concisely in 1-2 short sentences (in the same language/Hinglish or English the caller uses) so TTS speaks clearly over speakerphone.")
         }
-        val res = aiClient.completeOnce(
-          provider = provider,
-          systemPrompt = sysPrompt,
-          userPrompt = "$contactLabel said on call: \"$trimmed\"",
-        )
+        val reply = if (!com.example.ai.OfflineAssistantEngine.isOnlineActive(context) || !aiClient.hasSavedKey(provider.id)) {
+          com.example.ai.OfflineAssistantEngine.answerOfflineChat(trimmed, agent, context = context)
+        } else {
+          val res = aiClient.completeOnce(
+            provider = provider,
+            systemPrompt = sysPrompt,
+            userPrompt = "$contactLabel said on call: \"$trimmed\"",
+          )
+          res.getOrElse { com.example.ai.OfflineAssistantEngine.answerOfflineChat(trimmed, agent, context = context) }
+        }
         voiceEngine.setTaskRunning(false)
-        val reply = res.getOrElse { "Sorry, I had trouble understanding. Could you repeat that?" }
         _state.value = _state.value.copy(statusMessage = "AI replied to $contactLabel: ${reply.take(55)}")
         voiceEngine.speakForAgent(reply, agent)
       }

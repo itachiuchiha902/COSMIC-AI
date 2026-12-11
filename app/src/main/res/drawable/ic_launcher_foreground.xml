@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_cosmic_orb_foreground_1796532040155"
+        android:drawable="@drawable/img_legend_orb_icon_1796721726242"
         android:gravity="center" />
 </layer-list>

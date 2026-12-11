@@ -23,15 +23,15 @@ class AutonomousDeviceAgent(
 
   suspend fun readCurrentScreen(
     provider: ProviderConfig,
-    agentName: String = "Cosmic",
+    agentName: String = "Legend",
     userQuestion: String = "",
   ): String {
     if (!AccessibilityBridge.connected.value) {
       val sysEnabled = AccessibilityBridge.isAccessibilityEnabledInSystem(context)
       return if (sysEnabled) {
-        "COSMIC Accessibility is enabled in system settings, but Android has not bound the service yet. Toggle COSMIC AI OFF and back ON in Android Accessibility Settings to reconnect."
+        "LEGEND Accessibility is enabled in system settings, but Android has not bound the service yet. Toggle LEGEND OFF and back ON in Android Accessibility Settings to reconnect."
       } else {
-        "Enable Accessibility permission in Settings -> Permissions (Full Phone Control & Screen Reader -> COSMIC AI) so all agents and providers can read everything on your screen."
+        "Enable Accessibility permission in Settings -> Permissions (Full Phone Control & Screen Reader -> LEGEND) so all agents and providers can read everything on your screen."
       }
     }
 
@@ -41,7 +41,7 @@ class AutonomousDeviceAgent(
     }
 
     val sysPrompt = buildString {
-      appendLine("You are $agentName inside COSMIC AI acting as a high-level Android Screen Reader.")
+      appendLine("You are $agentName inside LEGEND acting as a high-level Android Screen Reader.")
       appendLine("You have the complete structured Accessibility UI tree (and live screenshot when available).")
       appendLine("Clearly explain EVERYTHING visible on the user's phone screen right now:")
       appendLine("1. Current App & Screen Purpose")
@@ -62,8 +62,8 @@ class AutonomousDeviceAgent(
       }
     }
 
-    if (!OfflineAssistantEngine.isNetworkAvailable(context)) {
-      return buildLocalScreenBreakdown(snap)
+    if (!OfflineAssistantEngine.isOnlineActive(context) || !aiClient.hasSavedKey(provider.id)) {
+      return buildLocalScreenBreakdown(snap, userQuestion)
     }
 
     val res = aiClient.completeWithVision(
@@ -74,28 +74,47 @@ class AutonomousDeviceAgent(
     )
 
     return res.getOrElse {
-      buildLocalScreenBreakdown(snap)
+      buildLocalScreenBreakdown(snap, userQuestion)
     }
   }
 
-  private fun buildLocalScreenBreakdown(snap: ScreenSnapshot?): String {
+  private fun buildLocalScreenBreakdown(snap: ScreenSnapshot?, userQuestion: String = ""): String {
     if (snap == null) return "Accessibility connected, but current screen returned no elements."
+    val qTokens = userQuestion.lowercase()
+      .split(Regex("\\s+"))
+      .filter { it.length >= 3 && it !in setOf("read", "screen", "what", "kya", "hai", "batao", "show", "the") }
+    val matchingNodes = if (qTokens.isNotEmpty()) {
+      snap.nodes.filter { n ->
+        val txt = "${n.text} ${n.contentDesc} ${n.hintText}".lowercase()
+        qTokens.any { tok -> txt.contains(tok) }
+      }
+    } else emptyList()
+
     return buildString {
       appendLine("Screen Reader Summary (${snap.packageName.ifBlank { "unknown" }})")
       appendLine("Windows scanned: ${snap.windowCount} • Elements: ${snap.nodes.size}")
-      snap.nodes.take(28).forEach { n ->
+      if (matchingNodes.isNotEmpty()) {
+        appendLine()
+        appendLine("Matching Your Query:")
+        matchingNodes.take(8).forEach { n ->
+          val label = n.text.ifBlank { n.contentDesc }.ifBlank { n.hintText }
+          if (label.isNotBlank()) appendLine("• [${n.index}] $label")
+        }
+      }
+      val texts = snap.nodes.mapNotNull { n ->
         val label = n.text.ifBlank { n.contentDesc }.ifBlank { n.hintText }.ifBlank { n.viewId }
-        val tag = buildList {
+        if (label.isBlank()) null else Triple(n, label, buildList {
           if (n.clickable) add("Tap")
           if (n.editable) add("Input")
           if (n.scrollable) add("Scroll")
           if (n.checked != null) add(if (n.checked) "ON" else "OFF")
-        }.joinToString("/")
-        if (label.isNotBlank()) {
-          appendLine("• [${n.index}] $label ${if (tag.isNotBlank()) "($tag)" else ""}")
-        }
+        }.joinToString("/"))
       }
-    }
+      appendLine()
+      texts.take(28).forEach { (n, label, tag) ->
+        appendLine("• [${n.index}] $label ${if (tag.isNotBlank()) "($tag)" else ""}")
+      }
+    }.trim()
   }
 
   suspend fun runGoalLoop(
@@ -103,7 +122,7 @@ class AutonomousDeviceAgent(
     provider: ProviderConfig,
     maxSteps: Int = 22,
     isSingleStepCommand: Boolean = false,
-    agentName: String = "Cosmic",
+    agentName: String = "Legend",
     onProgress: suspend (String) -> Unit = {},
   ): String {
     AccessibilityBridge.resetStopFlag()
@@ -130,9 +149,9 @@ class AutonomousDeviceAgent(
       }
       val sysEnabled = AccessibilityBridge.isAccessibilityEnabledInSystem(context)
       return if (sysEnabled) {
-        "COSMIC Accessibility is enabled in Settings, but Android paused service binding. Toggle COSMIC AI off and on in Accessibility Settings to resume full phone control."
+        "LEGEND Accessibility is enabled in Settings, but Android paused service binding. Toggle LEGEND off and on in Accessibility Settings to resume full phone control."
       } else {
-        "Full phone control requires Accessibility permission. Enable COSMIC AI in Settings -> Permissions, then try again!"
+        "Full phone control requires Accessibility permission. Enable LEGEND in Settings -> Permissions, then try again!"
       }
     }
 
@@ -152,7 +171,7 @@ class AutonomousDeviceAgent(
       val recentGlobalSteps = recentStepMemory(maxAgeMs = 240_000L)
 
       val systemPrompt = """
-        You are $agentName inside COSMIC AI — an autonomous, high-level Android Phone Controller.
+        You are $agentName inside LEGEND — an autonomous, high-level Android Phone Controller.
         You can SEE the current phone screen via BOTH the structured Accessibility UI nodes AND the attached screenshot.
         ${if (isSingleStepCommand) "MODE: SINGLE-STEP DIRECT COMMAND. Fulfill the user's immediate request cleanly in 1-3 actions on the current screen, verify it happened, and return DONE." else "MODE: MULTI-STEP AUTONOMOUS GOAL. Execute every step needed across apps until the full goal is completed."}
 
@@ -198,7 +217,8 @@ class AutonomousDeviceAgent(
         appendLine(screenText)
       }
 
-      val raw = if (!OfflineAssistantEngine.isNetworkAvailable(context)) {
+      val canUseCloudVision = OfflineAssistantEngine.isOnlineActive(context) && aiClient.hasSavedKey(provider.id)
+      val raw = if (!canUseCloudVision) {
         null
       } else {
         aiClient.completeWithVision(
@@ -210,7 +230,12 @@ class AutonomousDeviceAgent(
       }
 
       if (raw == null) {
-        return runOfflineStepFallback(goal = goal, snap = snap)
+        return runLocalMultiStepLoop(
+          goal = goal,
+          goalAlreadyApprovedCategory = goalSensitiveCategory,
+          priorHistory = history,
+          onProgress = onProgress,
+        )
       }
 
       val cmd = parseActionJson(raw)
@@ -352,26 +377,346 @@ class AutonomousDeviceAgent(
     return "Executed $maxSteps step(s). Last action: ${history.lastOrNull().orEmpty()}"
   }
 
-  private fun runOfflineStepFallback(goal: String, snap: ScreenSnapshot?): String {
-    val lower = goal.trim().lowercase()
-    // 1. Offline Type command ("type <text>")
-    if (lower.startsWith("type ") || lower.startsWith("likho ")) {
-      val msg = goal.substringAfter(" ").trim()
-      val ok = AccessibilityBridge.typeTextIntoTarget(null, "", msg, sendAfter = false)
-      return if (ok) "Offline typed: \"$msg\"" else "Could not find an active text input box on screen."
+  private suspend fun runLocalMultiStepLoop(
+    goal: String,
+    goalAlreadyApprovedCategory: SensitiveActionCategory?,
+    priorHistory: MutableList<String>,
+    onProgress: suspend (String) -> Unit,
+  ): String {
+    val subSteps = splitCompoundGoalSteps(goal)
+    if (subSteps.isEmpty()) {
+      return "Offline Phone Control: No actionable step found in \"$goal\"."
     }
-    // 2. Offline Tap/Open UI node match
-    val query = lower
-      .removePrefix("tap on ").removePrefix("tap ")
-      .removePrefix("click on ").removePrefix("click ")
-      .removePrefix("open ").removePrefix("go to ").removePrefix("go on ")
-      .removeSuffix(" dabao").removeSuffix(" kholo").trim()
-    val matchedNode = OfflineAssistantEngine.findOfflineNodeMatch(snap, query)
-    if (matchedNode != null && AccessibilityBridge.tapNodeInfo(matchedNode)) {
-      val lbl = matchedNode.text.ifBlank { matchedNode.contentDesc }.ifBlank { query }
-      return "Offline tapped \"$lbl\"."
+    val executedLogs = mutableListOf<String>()
+    val localUtilityExecutor = DeviceTaskExecutor(context)
+
+    for ((idx, stepText) in subSteps.withIndex()) {
+      if (AccessibilityBridge.isStopRequested()) {
+        return "Stopped by user after $idx local step(s)."
+      }
+      var (snap, _) = captureScreenContext(includeScreenshot = false)
+      val lower = stepText.trim().lowercase()
+      onProgress("Step ${idx + 1}/${subSteps.size}: $stepText")
+
+      val stepCategory = if (goalAlreadyApprovedCategory == null) {
+        SensitiveActionGuard.classify(stepText, snap?.packageName.orEmpty())
+      } else null
+      if (stepCategory != null) {
+        val approved = SensitiveActionGuard.requestConfirmation(stepCategory, "Confirm step: $stepText")
+        if (!approved) return "Cancelled (${stepCategory.title}) at step: $stepText"
+      }
+
+      val utilRes = localUtilityExecutor.tryExecuteOfflineSystemUtility(stepText, lower)
+      when {
+        utilRes != null && utilRes.handled -> {
+          executedLogs.add(utilRes.summary)
+          delay(700L)
+        }
+        lower in listOf("back", "go back", "piche jao", "wapas jao") -> {
+          AccessibilityBridge.performBack()
+          executedLogs.add("Navigated Back")
+          delay(750L)
+        }
+        lower in listOf("home", "go home", "home screen") -> {
+          AccessibilityBridge.performHome()
+          executedLogs.add("Went to Home")
+          delay(850L)
+        }
+        lower.contains("notification") -> {
+          AccessibilityBridge.openNotifications()
+          executedLogs.add("Opened Notifications")
+          delay(850L)
+        }
+        lower.contains("scroll down") || lower.contains("niche scroll") -> {
+          AccessibilityBridge.scrollDown()
+          executedLogs.add("Scrolled Down")
+          delay(800L)
+        }
+        lower.contains("scroll up") || lower.contains("upar scroll") -> {
+          AccessibilityBridge.scrollUp()
+          executedLogs.add("Scrolled Up")
+          delay(800L)
+        }
+        lower.contains("swipe left") -> {
+          AccessibilityBridge.swipeHorizontal(leftToRight = false)
+          executedLogs.add("Swiped Left")
+          delay(750L)
+        }
+        lower.contains("swipe right") -> {
+          AccessibilityBridge.swipeHorizontal(leftToRight = true)
+          executedLogs.add("Swiped Right")
+          delay(750L)
+        }
+        lower.contains("share") -> {
+          val shareLog = executeLocalShareStep(lower, snap)
+          executedLogs.add(shareLog)
+        }
+        lower.startsWith("search ") || lower.contains(" search karo") || lower.contains(" dhundho") -> {
+          val query = stepText
+            .replace(Regex("(?i)^(search for|search|find|dhundho)\\s+"), "")
+            .replace(Regex("(?i)\\s+(search karo|karo|dhundho|on youtube|on instagram|on whatsapp)$"), "")
+            .trim()
+          executedLogs.add(executeLocalInAppSearch(query, snap))
+        }
+        lower.contains("latest video") || lower.contains("first video") || lower.contains("play video") || lower.contains("pehla video") -> {
+          executedLogs.add(executeLocalPlayContent(snap))
+        }
+        lower.contains("profile") && (lower.contains("check") || lower.contains("open") || lower.contains("my ") || lower.contains("go")) -> {
+          val profNode = findNodeWithScrollFallback(listOf("profile", "you", "account", "me"), maxScrolls = 1)
+          if (profNode != null && AccessibilityBridge.tapNodeInfo(profNode)) {
+            executedLogs.add("Opened Profile tab")
+          } else {
+            AccessibilityBridge.tapPercentCoordinates(90f, 95f, "Profile tab")
+            executedLogs.add("Tapped Profile tab")
+          }
+          delay(1000L)
+        }
+        lower.contains("like") && !lower.contains("likely") -> {
+          val n = findNodeWithScrollFallback(listOf("like"), maxScrolls = 1)
+          if (n != null && AccessibilityBridge.tapNodeInfo(n)) executedLogs.add("Liked content")
+          else executedLogs.add("Like button not visible")
+          delay(700L)
+        }
+        lower.contains("subscribe") -> {
+          val n = findNodeWithScrollFallback(listOf("subscribe"), maxScrolls = 1)
+          if (n != null && AccessibilityBridge.tapNodeInfo(n)) executedLogs.add("Subscribed")
+          else executedLogs.add("Subscribe button not visible")
+          delay(700L)
+        }
+        lower.contains("follow") -> {
+          val n = findNodeWithScrollFallback(listOf("follow"), maxScrolls = 1)
+          if (n != null && AccessibilityBridge.tapNodeInfo(n)) executedLogs.add("Followed")
+          else executedLogs.add("Follow button not visible")
+          delay(700L)
+        }
+        lower.startsWith("call ") || lower.contains(" call ") -> {
+          val target = lower.substringAfter("call ").substringBefore(" and ").trim()
+          val res = CallAssistantManager.placeCall(context, target, talkOnCall = true)
+          executedLogs.add(res)
+          delay(1200L)
+        }
+        lower.contains("reply according") || lower == "reply" || lower == "jawab do" -> {
+          val replyText = craftLocalContextualReply(snap)
+          val typed = AccessibilityBridge.typeTextIntoTarget(null, "message", replyText, sendAfter = true)
+          if (typed) {
+            executedLogs.add("Replied \"$replyText\"")
+          } else {
+            executedLogs.add("Scanned ${snap?.packageName ?: "screen"}: no active message input box found")
+          }
+          delay(900L)
+        }
+        lower.startsWith("type ") || lower.startsWith("likho ") || lower.startsWith("send message") || lower.contains(" ko message ") -> {
+          val sendAfter = lower.contains("send") || lower.contains("bhejo")
+          val targetPersonMatch = Regex("(?i)(?:to|par)\\s+([a-zA-Z0-9_ ]{2,20})\\s+(?:saying|message|type|likho|:)\\s+(.+)").find(stepText)
+          if (targetPersonMatch != null) {
+            val person = targetPersonMatch.groupValues[1].trim()
+            val msg = targetPersonMatch.groupValues[2].trim()
+            val personNode = findNodeWithScrollFallback(listOf(person), maxScrolls = 2)
+            if (personNode != null) {
+              AccessibilityBridge.tapNodeInfo(personNode)
+              delay(900L)
+            }
+            val ok = AccessibilityBridge.typeTextIntoTarget(null, "", msg, sendAfter = true)
+            executedLogs.add(if (ok) "Messaged $person: \"$msg\"" else "Opened chat but input box not found for \"$msg\"")
+            delay(900L)
+          } else {
+            val rawMsg = stepText
+              .replace(Regex("(?i)^(type message on [^ ]+|type message|type|likho|send message)\\s+"), "")
+              .replace(Regex("(?i)\\s*(and send|aur bhejo|send it)$"), "")
+              .trim()
+            val ok = AccessibilityBridge.typeTextIntoTarget(null, "", rawMsg, sendAfter = sendAfter)
+            if (ok) {
+              executedLogs.add("${if (sendAfter) "Typed & sent" else "Typed"} \"$rawMsg\"")
+            } else {
+              executedLogs.add("Could not find text box for \"$rawMsg\"")
+            }
+            delay(850L)
+          }
+        }
+        lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ") -> {
+          val target = lower
+            .removePrefix("open ").removePrefix("launch ").removePrefix("start ")
+            .removeSuffix(" app").trim()
+          val prevPkg = snap?.packageName.orEmpty()
+          if (launchAppByName(target)) {
+            waitForWindowChange(prevPkg)
+            executedLogs.add("Opened $target")
+          } else {
+            val matched = findNodeWithScrollFallback(expandQueryAliases(target), maxScrolls = 2)
+            if (matched != null && AccessibilityBridge.tapNodeInfo(matched)) {
+              val lbl = matched.text.ifBlank { matched.contentDesc }.ifBlank { target }
+              executedLogs.add("Opened \"$lbl\" on screen")
+              delay(950L)
+            } else if ((target.contains("dm") || target.contains("chat")) && prevPkg.contains("instagram", true)) {
+              AccessibilityBridge.tapPercentCoordinates(91f, 7.5f, "Instagram DM")
+              executedLogs.add("Tapped Instagram DM corner")
+              delay(1000L)
+            } else {
+              executedLogs.add("Could not find app or button \"$target\"")
+            }
+          }
+        }
+        else -> {
+          val query = lower
+            .removePrefix("tap on ").removePrefix("tap ")
+            .removePrefix("click on ").removePrefix("click ")
+            .removePrefix("go to ").removePrefix("go on ")
+            .removeSuffix(" dabao").removeSuffix(" kholo").trim()
+          val matchedNode = findNodeWithScrollFallback(expandQueryAliases(query), maxScrolls = 2)
+          if (matchedNode != null && AccessibilityBridge.tapNodeInfo(matchedNode)) {
+            val lbl = matchedNode.text.ifBlank { matchedNode.contentDesc }.ifBlank { query }
+            executedLogs.add("Tapped \"$lbl\"")
+            delay(900L)
+          } else if ((query.contains("dm") || query.contains("chat")) && snap?.packageName.orEmpty().contains("instagram", true)) {
+            AccessibilityBridge.tapPercentCoordinates(91f, 7.5f, "Instagram DM")
+            executedLogs.add("Tapped DM corner icon")
+            delay(1000L)
+          } else {
+            executedLogs.add("Checked screen for \"$query\" (${snap?.packageName ?: "foreground"})")
+          }
+        }
+      }
+      priorHistory.add("Step ${idx + 1}: ${executedLogs.lastOrNull().orEmpty()}")
     }
-    return "Offline mode: Could not match \"$query\" directly on current screen (${snap?.packageName ?: "unknown"}). Connect internet + API key for full vision reasoning."
+    return if (executedLogs.isNotEmpty()) {
+      executedLogs.joinToString(" -> ")
+    } else {
+      "Local mode checked current screen and executed available steps."
+    }
+  }
+
+  private suspend fun waitForWindowChange(previousPkg: String, maxWaitMs: Long = 2400L) {
+    val start = System.currentTimeMillis()
+    delay(650L)
+    while (System.currentTimeMillis() - start < maxWaitMs) {
+      val (cur, _) = captureScreenContext(includeScreenshot = false)
+      if (cur != null && cur.packageName.isNotBlank() && cur.packageName != previousPkg && cur.nodes.isNotEmpty()) {
+        delay(450L)
+        return
+      }
+      delay(300L)
+    }
+  }
+
+  private suspend fun findNodeWithScrollFallback(queries: List<String>, maxScrolls: Int = 2): ScreenNodeInfo? {
+    for (attempt in 0..maxScrolls) {
+      val (snap, _) = captureScreenContext(includeScreenshot = false)
+      for (q in queries) {
+        OfflineAssistantEngine.findOfflineNodeMatch(snap, q)?.let { return it }
+      }
+      if (attempt < maxScrolls) {
+        AccessibilityBridge.scrollDown()
+        delay(650L)
+      }
+    }
+    return null
+  }
+
+  private suspend fun executeLocalInAppSearch(query: String, initialSnap: ScreenSnapshot?): String {
+    if (query.isBlank()) return "Skipped empty search"
+    var snap = initialSnap
+    val existingEditable = snap?.nodes?.firstOrNull { it.editable }
+    if (existingEditable != null) {
+      AccessibilityBridge.typeTextIntoTarget(existingEditable, "", query, sendAfter = true)
+      delay(1300L)
+      return "Searched \"$query\""
+    }
+    val searchBtn = findNodeWithScrollFallback(listOf("search", "explore", "find", "khoj"), maxScrolls = 0)
+    if (searchBtn != null && AccessibilityBridge.tapNodeInfo(searchBtn)) {
+      delay(700L)
+      val (afterTapSnap, _) = captureScreenContext(includeScreenshot = false)
+      snap = afterTapSnap
+    } else if (snap?.packageName.orEmpty().contains("youtube", true)) {
+      AccessibilityBridge.tapPercentCoordinates(84f, 7f, "YouTube search")
+      delay(700L)
+    }
+    val ok = AccessibilityBridge.typeTextIntoTarget(null, "search", query, sendAfter = true)
+    delay(1350L)
+    return if (ok) "Searched \"$query\"" else "Tapped Search for \"$query\""
+  }
+
+  private suspend fun executeLocalPlayContent(initialSnap: ScreenSnapshot?): String {
+    val snap = initialSnap ?: captureScreenContext(includeScreenshot = false).first
+    val videosTab = OfflineAssistantEngine.findOfflineNodeMatch(snap, "videos")
+    if (videosTab != null) {
+      AccessibilityBridge.tapNodeInfo(videosTab)
+      delay(900L)
+    }
+    val (freshSnap, _) = captureScreenContext(includeScreenshot = false)
+    val videoCard = freshSnap?.nodes?.firstOrNull { n ->
+      n.clickable &&
+        n.bounds.top > 180 &&
+        n.bounds.height() > 90 &&
+        !n.text.equals("Subscribe", true) &&
+        !n.text.equals("Share", true) &&
+        (n.contentDesc.length > 10 || n.text.length > 10)
+    }
+    if (videoCard != null && AccessibilityBridge.tapNodeInfo(videoCard)) {
+      delay(1400L)
+      val title = videoCard.text.ifBlank { videoCard.contentDesc }.take(40)
+      return "Opened video \"$title\""
+    }
+    AccessibilityBridge.tapPercentCoordinates(50f, 38f, "First video card")
+    delay(1200L)
+    return "Selected top video item"
+  }
+
+  private suspend fun executeLocalShareStep(lower: String, initialSnap: ScreenSnapshot?): String {
+    val shareNode = findNodeWithScrollFallback(listOf("share"), maxScrolls = 1)
+    if (shareNode != null && AccessibilityBridge.tapNodeInfo(shareNode)) {
+      delay(1000L)
+    } else {
+      return "Share option not found on ${initialSnap?.packageName ?: "screen"}"
+    }
+    val targetApp = listOf("whatsapp", "telegram", "instagram", "gmail", "messages")
+      .firstOrNull { lower.contains(it) }
+    if (targetApp != null) {
+      val appChoice = findNodeWithScrollFallback(listOf(targetApp), maxScrolls = 1)
+      if (appChoice != null) {
+        AccessibilityBridge.tapNodeInfo(appChoice)
+        delay(1200L)
+      }
+    }
+    val contactMatch = Regex("share(?:\\s+it)?\\s+to\\s+([a-zA-Z0-9_ ]+?)(?:\\s+on\\s+|$)").find(lower)
+    val contact = contactMatch?.groupValues?.getOrNull(1)?.replace("my friend", "")?.trim().orEmpty()
+    if (contact.isNotBlank()) {
+      val personNode = findNodeWithScrollFallback(listOf(contact), maxScrolls = 2)
+      if (personNode != null && AccessibilityBridge.tapNodeInfo(personNode)) {
+        delay(800L)
+        OfflineAssistantEngine.findOfflineNodeMatch(captureScreenContext(false).first, "send")?.let {
+          AccessibilityBridge.tapNodeInfo(it)
+          delay(700L)
+        }
+        return "Shared to $contact"
+      }
+    }
+    return "Opened Share menu"
+  }
+
+  private fun expandQueryAliases(rawQuery: String): List<String> = when {
+    rawQuery.contains("dm") || rawQuery.contains("chat") || rawQuery.contains("inbox") ->
+      listOf(rawQuery, "messages", "direct", "chat", "messenger", "inbox")
+    rawQuery.contains("profile") || rawQuery.contains("account") ->
+      listOf(rawQuery, "profile", "account", "you", "me")
+    rawQuery.contains("search") -> listOf(rawQuery, "search", "explore", "find")
+    rawQuery.contains("home") -> listOf(rawQuery, "home", "feed")
+    else -> listOf(rawQuery)
+  }
+
+  private fun craftLocalContextualReply(snap: ScreenSnapshot?): String {
+    val snippets = snap?.nodes.orEmpty()
+      .mapNotNull { n ->
+        val t = n.text.trim()
+        if (t.length in 3..140 && !n.editable && !t.equals("send", true) && !t.equals("type a message", true)) t else null
+      }
+    val lastMsg = snippets.lastOrNull()?.lowercase().orEmpty()
+    return when {
+      lastMsg.contains("kaise ho") || lastMsg.contains("how are you") -> "Main badhiya hoon, aap batao kaise ho?"
+      lastMsg.contains("kahan") || lastMsg.contains("where") -> "Abhi thoda busy hoon, thodi der me batata hoon!"
+      lastMsg.contains("?") -> "Haan bilkul, abhi check karke batata hoon."
+      lastMsg.contains("hi") || lastMsg.contains("hello") || lastMsg.contains("hey") -> "Hey! Haan bolo kya haal hai?"
+      else -> "Ok got it, thank you!"
+    }
   }
 
   private fun launchAppByName(name: String): Boolean {
@@ -435,6 +780,13 @@ class AutonomousDeviceAgent(
         "play store", "playstore", "प्ले स्टोर" -> "google play store"
         else -> clean
       }
+    }
+
+    fun splitCompoundGoalSteps(goal: String): List<String> {
+      return goal.trim()
+        .split(Regex("(?i)\\s*(?:,|;|\\band then\\b|\\bthen\\b|\\buske baad\\b|\\bafter that\\b|\\band\\b|\\baur\\b|\\bfir\\b|\\bphir\\b)\\s*"))
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
     }
   }
 }

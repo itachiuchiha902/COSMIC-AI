@@ -1,0 +1,134 @@
+[
+  {
+    "id": "ai_llm",
+    "tags": ["artificial intelligence", "what is ai", "machine learning", "deep learning", "neural network", "llm", "transformer", "chatgpt", "ai kya hai"],
+    "title": "Artificial Intelligence & LLMs",
+    "body": "Artificial Intelligence (AI) enables software to reason, recognize patterns, process language, and act autonomously. Machine Learning (ML) trains models from examples instead of fixed if-else rules; Deep Learning stacks multi-layer neural networks; Transformers use Self-Attention to model long context across tokens, powering modern LLMs for chat, coding, vision, and agents."
+  },
+  {
+    "id": "android_os",
+    "tags": ["what is android", "android architecture", "jetpack compose", "activity", "viewmodel", "accessibility service", "apk"],
+    "title": "Android & Jetpack Compose Architecture",
+    "body": "Android runs on a hardened Linux kernel with ART (Android Runtime), HAL hardware drivers, and system services (ActivityManager, WindowManager, AccessibilityManager). Modern apps use Kotlin + Jetpack Compose declarative UI paired with MVVM (ViewModel + StateFlow + Coroutines), Room/DataStore for persistence, and APK/AAB signed packages."
+  },
+  {
+    "id": "kotlin_lang",
+    "tags": ["kotlin", "coroutines", "stateflow", "flow", "data class", "sealed class", "null safety"],
+    "title": "Kotlin Modern Features",
+    "body": "Kotlin is JetBrains' statically typed JVM/multiplatform language built around null-safety (`String?`), concise `data class` models, `sealed` hierarchies for UI state, extension functions, and structured concurrency (`Coroutines`, `Flow`, `StateFlow`) that prevent callback hell and lifecycle leaks on Android."
+  },
+  {
+    "id": "python_lang",
+    "tags": ["python", "django", "flask", "fastapi", "pandas", "numpy", "python kya hai"],
+    "title": "Python Ecosystem",
+    "body": "Python is an interpreted, dynamically typed language prized for clean readability. Core domains: AI/ML (PyTorch, TensorFlow, scikit-learn), Data Engineering (Pandas, NumPy, Polars), Web APIs (FastAPI, Django, Flask), and OS/Browser automation scripting."
+  },
+  {
+    "id": "web_stack",
+    "tags": ["html", "css", "javascript", "typescript", "react", "node", "web development", "frontend", "backend"],
+    "title": "Full-Stack Web Development",
+    "body": "HTML defines semantic page structure (`<main>`, `<section>`, `<button>`), CSS controls responsive layout (Flexbox, Grid, media queries, animations), and JavaScript/TypeScript drives client interactivity and DOM state. Backend services (Node.js, Go, Python, PostgreSQL, Redis) expose REST/GraphQL/WebSocket APIs."
+  },
+  {
+    "id": "databases_sql",
+    "tags": ["database", "sql", "sqlite", "room", "postgresql", "mysql", "mongodb", "supabase", "firebase", "nosql"],
+    "title": "SQL vs NoSQL Databases",
+    "body": "Relational databases (PostgreSQL, MySQL, SQLite/Room) organize data in ACID-compliant tables with foreign keys and JOINs—ideal for structured transactions. Document/NoSQL stores (MongoDB, Firestore) scale horizontally with JSON-like documents and real-time listeners. Indexing (`B-Tree`, `GIN`) dramatically accelerates reads."
+  },
+  {
+    "id": "networking_http",
+    "tags": ["http", "https", "rest api", "json", "tcp", "dns", "ip address", "websocket", "internet", "wifi", "wi-fi"],
+    "title": "Networking, DNS, HTTP & REST APIs",
+    "body": "DNS translates domain names to IP addresses. TCP ensures reliable ordered packets; TLS encrypts HTTPS traffic against eavesdropping. REST APIs use standard verbs (`GET`, `POST`, `PUT`, `DELETE`) with JSON payloads over stateless requests, while WebSockets keep a persistent two-way channel open for real-time updates."
+  },
+  {
+    "id": "cybersecurity",
+    "tags": ["cybersecurity", "encryption", "hashing", "aes", "rsa", "oauth", "jwt", "password", "hacking", "security"],
+    "title": "Cybersecurity & Cryptography Basics",
+    "body": "Symmetric encryption (AES-256) uses one fast shared secret key; asymmetric encryption (RSA, ECC) pairs a public key with a private key for key exchange & signatures. Hashing (SHA-256, Argon2/bcrypt for passwords) is one-way. OAuth 2.0 + PKCE delegates login without sharing raw user passwords."
+  },
+  {
+    "id": "computer_hardware",
+    "tags": ["what is ram", "ram kya hai", "cpu", "gpu", "ssd", "processor", "rom", "cache", "motherboard"],
+    "title": "CPU, GPU, RAM & Storage Architecture",
+    "body": "The CPU executes general OS/app logic sequentially across high-clock cores and fast L1/L2/L3 cache. The GPU uses thousands of parallel ALUs built for graphics shaders and matrix math in AI. RAM holds volatile active app working state, while NVMe/UFS flash storage keeps persistent files."
+  },
+  {
+    "id": "physics_laws",
+    "tags": ["gravity", "newton", "laws of motion", "thermodynamics", "relativity", "einstein", "quantum", "speed of light", "ohm", "electricity"],
+    "title": "Core Laws of Physics",
+    "body": "Newton's Laws: (1) Inertia—motion stays constant unless acted on by net force; (2) F = m * a; (3) Equal & opposite action-reaction. Einstein's relativity shows light speed c (~299,792 km/s) is constant and E = mc². Thermodynamics: energy is conserved (1st Law) and entropy in an isolated system never decreases (2nd Law). Ohm's Law: V = I * R."
+  },
+  {
+    "id": "chemistry_basics",
+    "tags": ["water formula", "h2o", "periodic table", "atom", "molecule", "acid", "base", "ph", "oxygen", "carbon", "chemical"],
+    "title": "Chemistry Fundamentals",
+    "body": "Matter consists of atoms (protons +, neutrons 0, electrons -). Atoms form ionic or covalent molecules like Water (H2O), Carbon Dioxide (CO2), and Methane (CH4). The pH scale (0–14) measures acidity (<7 acidic like lemon/HCl, 7 neutral pure water, >7 basic/alkaline like soap/NaOH)."
+  },
+  {
+    "id": "biology_human",
+    "tags": ["photosynthesis", "dna", "cell", "mitochondria", "human heart", "bones", "brain", "blood", "digestion", "respiration"],
+    "title": "Biology & Human Physiology",
+    "body": "Cells are life's structural units: mitochondria generate ATP energy, ribosomes build proteins, and DNA stores hereditary instructions in ATGC base pairs. The adult human body has 206 bones and a 4-chamber heart pumping ~5 liters/min. Green plants convert sunlight + CO2 + H2O into glucose + O2 via photosynthesis."
+  },
+  {
+    "id": "space_astronomy",
+    "tags": ["solar system", "planets", "sun", "moon", "mars", "jupiter", "black hole", "galaxy", "milky way", "big bang", "universe"],
+    "title": "Space & Astronomy",
+    "body": "Our Solar System has 8 planets orbiting the Sun: Mercury (closest), Venus (hottest), Earth, Mars (Red Planet), Jupiter (largest), Saturn (ringed), Uranus, and Neptune, inside the Milky Way galaxy (~100,000+ light-years wide). Black holes compress mass inside an event horizon where escape velocity exceeds light speed."
+  },
+  {
+    "id": "india_gk",
+    "tags": ["india", "capital of india", "bharat", "constitution", "independence", "states", "prime minister", "president", "rupee", "himalaya", "ganga"],
+    "title": "India Facts & Constitution",
+    "body": "India (Capital: New Delhi) is a sovereign socialist secular democratic republic with 28 States and 8 Union Territories. Its Constitution (adopted 26 Nov 1949, effective 26 Jan 1950) was drafted by the Constituent Assembly chaired by Dr. B.R. Ambedkar. Key geographical highlights: Himalayas (North), Indo-Gangetic Plains, Thar Desert, and Deccan Plateau."
+  },
+  {
+    "id": "world_geography",
+    "tags": ["capital of", "continents", "oceans", "longest river", "highest mountain", "everest", "nile", "amazon", "pacific", "earth"],
+    "title": "World Geography & Continents",
+    "body": "Earth has 7 continents (Asia, Africa, North America, South America, Antarctica, Europe, Australia) and 5 oceans (Pacific [largest], Atlantic, Indian, Southern, Arctic). Mount Everest (8,848.86 m) is Earth's highest peak; the Nile (~6,650 km) and Amazon are the longest/largest rivers. Major capitals: Tokyo (Japan), Washington D.C. (USA), London (UK), Paris (France), Berlin (Germany)."
+  },
+  {
+    "id": "world_history",
+    "tags": ["history", "world war", "industrial revolution", "renaissance", "indus valley", "mughal", "french revolution", "independence"],
+    "title": "Major Milestones in World & Indian History",
+    "body": "Bronze Age civilizations (Indus Valley [Harappa/Mohenjo-daro], Mesopotamia, Egypt) pioneered urban planning and writing (~3000–1900 BCE). The Renaissance (14th–17th c.) revived science and art; the Industrial Revolution (1760s) mechanized manufacturing via steam; 20th-century landmarks include India's Independence (1947), WWII (1939–1945), the Space Age (1957/1969), and the Internet Revolution."
+  },
+  {
+    "id": "finance_money",
+    "tags": ["compound interest", "sip", "mutual fund", "stock market", "inflation", "emi", "tax", "budget", "investing", "crypto", "blockchain"],
+    "title": "Personal Finance, Compounding & Investing",
+    "body": "Golden budgeting framework: 50% Needs, 30% Wants, 20% Savings/Investments, plus a 6-month emergency fund. Compound Interest A = P(1 + r/n)^(nt) rewards time horizon far more than timing the market. Diversification across index/mutual funds reduces single-stock risk, and avoiding high-interest debt accelerates net worth."
+  },
+  {
+    "id": "fitness_health",
+    "tags": ["workout", "gym", "muscle", "fat loss", "weight loss", "protein", "calories", "bmi", "diet", "sleep", "hydration", "vitamin"],
+    "title": "Fitness, Nutrition & Recovery Science",
+    "body": "Fat loss requires a consistent modest calorie deficit (~300–500 kcal/day) paired with 1.4–2.0 g/kg protein and resistance training to preserve muscle. Compound lifts (squats, push-ups/bench, rows/pull-ups, overhead press, deadlifts) recruit maximum muscle fibers. Sleep 7–9 hours nightly and drink ~35 ml water per kg body weight."
+  },
+  {
+    "id": "productivity_study",
+    "tags": ["study", "exam", "focus", "pomodoro", "procrastination", "memory", "active recall", "time management", "routine"],
+    "title": "Evidence-Based Study & Productivity",
+    "body": "Active Recall (testing yourself without looking at notes) and Spaced Repetition (reviewing at Day 1, 3, 7, 21) double retention compared to passive re-reading. Use Pomodoro sprints (25 min deep focus + 5 min break or 50/10) with phone notifications silenced, and prepare tomorrow's Top 3 Must-Do tasks the night before."
+  },
+  {
+    "id": "career_interview",
+    "tags": ["interview", "resume", "cv", "job", "salary", "negotiation", "career", "portfolio", "freelance"],
+    "title": "Resume, Interviews & Career Growth",
+    "body": "Keep resumes to 1–2 crisp pages using action verbs + measurable impact ('Reduced load time by 42%' instead of 'Worked on UI'). Answer behavioral interview questions using STAR (Situation, Task, Action, Result). Build 2–3 deployed portfolio projects solving real problems and always quantify outcomes."
+  },
+  {
+    "id": "youtube_creator",
+    "tags": ["youtube", "shorts", "reels", "instagram growth", "content", "thumbnail", "hook", "viral", "subscribers", "monetization"],
+    "title": "YouTube, Reels & Creator Growth Playbook",
+    "body": "Winning videos win two numbers: Click-Through Rate (CTR via clear high-contrast thumbnail + curiosity title) and Average View Duration (strong 3-second visual/verbal hook, zero dead air, pattern interrupts every 8–12s, and crisp payoff). Post consistently in one tight niche so the algorithm learns your exact audience."
+  },
+  {
+    "id": "cooking_indian",
+    "tags": ["recipe", "khana", "chai", "maggi", "paneer", "biryani", "dal", "oats", "breakfast", "smoothie"],
+    "title": "Quick Healthy & Popular Recipes",
+    "body": "1) High-Protein Paneer Bhurji (10 min): Sauté onion, tomato, ginger-garlic & green chili in 1 tsp oil/ghee, add haldi/mirch/garam masala, crumble 200g fresh paneer, simmer 4 min, top with coriander. 2) Overnight Oats: Soak 50g rolled oats + 200ml milk + 1 tbsp chia seeds + honey + banana overnight for a no-cook power breakfast."
+  }
+]

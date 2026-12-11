@@ -1,6 +1,6 @@
 {
-  "name": "COSMIC AI",
-  "description": "Multi-agent AI assistant workspace with custom providers, Supabase/mobile storage, continuous barge-in voice, animated Floating Ball, and resizable Floating Windows.",
+  "name": "LEGEND",
+  "description": "Multi-agent LEGEND workspace with Red+Black orb engine, custom AI providers, live voice conversation, autonomous device control, app builder, and floating windows.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

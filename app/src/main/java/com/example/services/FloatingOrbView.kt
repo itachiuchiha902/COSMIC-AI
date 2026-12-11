@@ -16,20 +16,22 @@ import android.view.View
 import android.view.animation.LinearInterpolator
 import com.example.data.model.AnimationPreset
 import kotlin.concurrent.thread
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 
 class FloatingOrbView(context: Context) : View(context) {
-  private var preset: AnimationPreset = AnimationPreset.COSMIC
+  private var preset: AnimationPreset = AnimationPreset.LEGEND
   private var speed: Float = 1f
-  private var intensity: Float = 0.85f
+  private var intensity: Float = 0.95f
   private var customMediaUri: String = ""
 
-  private var primaryColor: Int = Color.parseColor("#38BDF8")
-  private var secondaryColor: Int = Color.parseColor("#A855F7")
-  private var tertiaryColor: Int = Color.parseColor("#2DD4BF")
-  private var surfaceColor: Int = Color.parseColor("#0F172A")
+  private var primaryColor: Int = Color.parseColor("#FF1E38")
+  private var secondaryColor: Int = Color.parseColor("#FF4D6D")
+  private var tertiaryColor: Int = Color.parseColor("#FF6B57")
+  private var surfaceColor: Int = Color.parseColor("#0E090B")
 
   private var voiceActive: Boolean = false
   private var voiceListening: Boolean = false
@@ -38,6 +40,15 @@ class FloatingOrbView(context: Context) : View(context) {
 
   private var phaseDeg: Float = 0f
   private var pulse: Float = 0.5f
+  private var idleWave: Float = 0f
+
+  // Interactive movement & touch animation state
+  private var motionSpinOffsetDeg: Float = 0f
+  private var interactionBurst: Float = 0f
+  private var shockwaveProgress: Float = 1f
+  private var dragVelocityMagnitude: Float = 0f
+  private var dragHeadingRad: Float = 0f
+  private var isPressedDown: Boolean = false
 
   private var customShader: BitmapShader? = null
   private var loadedUri: String = ""
@@ -45,6 +56,7 @@ class FloatingOrbView(context: Context) : View(context) {
   private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
   private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+  private val shockPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
     strokeCap = Paint.Cap.ROUND
@@ -66,11 +78,46 @@ class FloatingOrbView(context: Context) : View(context) {
     interpolator = LinearInterpolator()
     addUpdateListener { anim ->
       val raw = anim.animatedValue as Float
-      phaseDeg = (raw * speed.coerceIn(0.35f, 3.0f)) % 360f
+      phaseDeg = (raw * speed.coerceIn(0.35f, 3.0f) + motionSpinOffsetDeg) % 360f
       val rad = Math.toRadians((phaseDeg * 2f).toDouble())
-      pulse = 0.55f + 0.45f * sin(rad).toFloat()
+      pulse = 0.58f + 0.42f * sin(rad).toFloat()
+      idleWave = (raw / 360f)
+
+      // Smoothly decay movement / touch burst animations every frame
+      if (interactionBurst > 0.01f) interactionBurst *= 0.91f else interactionBurst = 0f
+      if (dragVelocityMagnitude > 0.2f) dragVelocityMagnitude *= 0.85f else dragVelocityMagnitude = 0f
+      if (shockwaveProgress < 1f) shockwaveProgress = (shockwaveProgress + 0.042f).coerceAtMost(1f)
+      if (!isPressedDown && dragVelocityMagnitude > 0.5f) {
+        motionSpinOffsetDeg = (motionSpinOffsetDeg + dragVelocityMagnitude * 0.35f) % 360f
+      }
       invalidate()
     }
+  }
+
+  fun notifyPressDown() {
+    isPressedDown = true
+    interactionBurst = 1.0f
+    shockwaveProgress = 0.04f
+    invalidate()
+  }
+
+  fun notifyDragMovement(dx: Float, dy: Float) {
+    val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+    if (dist > 0.5f) {
+      dragHeadingRad = atan2(dy.toDouble(), dx.toDouble()).toFloat()
+      dragVelocityMagnitude = (dragVelocityMagnitude * 0.5f + dist * 0.9f).coerceIn(0f, 36f)
+      motionSpinOffsetDeg = (motionSpinOffsetDeg + dist * 1.8f) % 360f
+      interactionBurst = (interactionBurst + 0.25f).coerceAtMost(1.0f)
+    }
+    invalidate()
+  }
+
+  fun notifySnapOrTap() {
+    isPressedDown = false
+    interactionBurst = 1.0f
+    shockwaveProgress = 0.02f
+    motionSpinOffsetDeg = (motionSpinOffsetDeg + 24f) % 360f
+    invalidate()
   }
 
   fun updateAppearance(
@@ -86,10 +133,10 @@ class FloatingOrbView(context: Context) : View(context) {
     this.preset = preset
     this.speed = speed.coerceIn(0.35f, 3.0f)
     this.intensity = intensity.coerceIn(0.15f, 1.5f)
-    this.primaryColor = ensureVisibleColor(primary, Color.parseColor("#38BDF8"))
-    this.secondaryColor = ensureVisibleColor(secondary, Color.parseColor("#A855F7"))
-    this.tertiaryColor = ensureVisibleColor(tertiary, Color.parseColor("#2DD4BF"))
-    this.surfaceColor = if (Color.alpha(surface) < 40) Color.parseColor("#0F172A") else surface
+    this.primaryColor = ensureVisibleColor(primary, Color.parseColor("#FF1E38"))
+    this.secondaryColor = ensureVisibleColor(secondary, Color.parseColor("#FF4D6D"))
+    this.tertiaryColor = ensureVisibleColor(tertiary, Color.parseColor("#FF6B57"))
+    this.surfaceColor = if (Color.alpha(surface) < 40) Color.parseColor("#0E090B") else surface
 
     if (customMediaUri != loadedUri) {
       loadedUri = customMediaUri
@@ -158,25 +205,43 @@ class FloatingOrbView(context: Context) : View(context) {
     val h = height.toFloat()
     if (w <= 0f || h <= 0f) return
 
-    val cx = w * 0.5f
-    val cy = h * 0.5f
+    val shiftLimit = 3.2f * resources.displayMetrics.density
+    val vxOffset = if (dragVelocityMagnitude > 0.6f) cos(dragHeadingRad) * min(dragVelocityMagnitude * 0.16f, shiftLimit) else 0f
+    val vyOffset = if (dragVelocityMagnitude > 0.6f) sin(dragHeadingRad) * min(dragVelocityMagnitude * 0.16f, shiftLimit) else 0f
+
+    val cx = w * 0.5f + vxOffset
+    val cy = h * 0.5f + vyOffset
     val density = resources.displayMetrics.density
-    val outerRadius = min(w, h) * 0.43f
+    val scale = if (isPressedDown) 0.91f else (1.0f + interactionBurst * 0.05f)
+    val outerRadius = min(w, h) * 0.40f * scale
+
+    val redGlow = Color.parseColor("#FF1E38")
+    val crimsonPulse = Color.parseColor("#FF4D6D")
 
     val glowColor = when {
+      preset == AnimationPreset.LEGEND && voiceSpeaking -> crimsonPulse
+      preset == AnimationPreset.LEGEND -> redGlow
       voiceSpeaking -> secondaryColor
       voiceListening || voiceActive -> tertiaryColor
       aiBusy -> secondaryColor
       else -> primaryColor
     }
 
-    // Outer ambient halo for crisp contrast on light/dark screens
-    haloPaint.color = withAlpha(glowColor, (85 * intensity).toInt().coerceIn(30, 145))
-    haloPaint.strokeWidth = 5f * density
-    canvas.drawCircle(cx, cy, outerRadius + 2.5f * density * pulse, haloPaint)
+    // Outer ambient halo boosted during motion or touch
+    val haloAlpha = ((95 * intensity) + interactionBurst * 110).toInt().coerceIn(35, 220)
+    haloPaint.color = withAlpha(glowColor, haloAlpha)
+    haloPaint.strokeWidth = (5.2f + interactionBurst * 2.5f) * density
+    canvas.drawCircle(cx, cy, outerRadius + (2.5f + interactionBurst * 2.2f) * density * pulse, haloPaint)
 
-    // Orb dark glass base
-    bgPaint.color = withAlpha(surfaceColor, 240)
+    // Shockwave burst ring on tap / press / release
+    if (shockwaveProgress < 0.99f) {
+      shockPaint.color = withAlpha(glowColor, ((1f - shockwaveProgress) * 215).toInt())
+      shockPaint.strokeWidth = (2.6f * (1f - shockwaveProgress * 0.5f)) * density
+      canvas.drawCircle(cx, cy, outerRadius * (0.72f + shockwaveProgress * 0.52f), shockPaint)
+    }
+
+    // Orb obsidian black / glass base
+    bgPaint.color = if (preset == AnimationPreset.LEGEND) Color.parseColor("#050507") else withAlpha(surfaceColor, 240)
     canvas.drawCircle(cx, cy, outerRadius, bgPaint)
 
     if (preset == AnimationPreset.CUSTOM_MEDIA && customShader != null) {
@@ -184,15 +249,74 @@ class FloatingOrbView(context: Context) : View(context) {
       canvas.drawCircle(cx, cy, outerRadius - 3f * density, mediaPaint)
     }
 
-    // High-contrast crisp rim
-    borderPaint.color = withAlpha(glowColor, 230)
-    borderPaint.strokeWidth = 2.0f * density
+    // High-contrast crisp neon rim
+    borderPaint.color = withAlpha(glowColor, 235)
+    borderPaint.strokeWidth = (2.2f + interactionBurst * 0.9f) * density
     canvas.drawCircle(cx, cy, outerRadius, borderPaint)
 
     val ringR = outerRadius * 0.72f
     arcRect.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR)
 
     when (preset) {
+      AnimationPreset.LEGEND -> {
+        // Idle breathing pulse wave inside circle
+        shockPaint.color = withAlpha(redGlow, ((1f - idleWave) * 115 * intensity).toInt().coerceIn(10, 150))
+        shockPaint.strokeWidth = 1.5f * density
+        canvas.drawCircle(cx, cy, outerRadius * (0.58f + idleWave * 0.40f), shockPaint)
+
+        // Sweeping crimson + obsidian circle ring
+        ringPaint.strokeWidth = (3.4f + interactionBurst * 1.1f) * density
+        ringPaint.shader = SweepGradient(
+          cx,
+          cy,
+          intArrayOf(Color.TRANSPARENT, redGlow, crimsonPulse, Color.parseColor("#070406"), redGlow),
+          null,
+        )
+        canvas.save()
+        canvas.rotate(phaseDeg, cx, cy)
+        canvas.drawCircle(cx, cy, ringR * 1.05f, ringPaint)
+        canvas.restore()
+        ringPaint.shader = null
+
+        // Counter-rotating segmented crimson reactor arcs
+        val r2 = ringR * 0.68f
+        innerRect.set(cx - r2, cy - r2, cx + r2, cy + r2)
+        ringPaint.strokeWidth = 2.0f * density
+        ringPaint.color = withAlpha(crimsonPulse, (175 + interactionBurst * 75).toInt().coerceIn(120, 255))
+        canvas.save()
+        canvas.rotate(-phaseDeg * 1.55f, cx, cy)
+        canvas.drawArc(innerRect, 0f, 75f, false, ringPaint)
+        canvas.drawArc(innerRect, 120f, 75f, false, ringPaint)
+        canvas.drawArc(innerRect, 240f, 75f, false, ringPaint)
+        canvas.restore()
+
+        // Motion comet sparks trailing drag movement
+        if (dragVelocityMagnitude > 1.2f) {
+          val tailRad = dragHeadingRad + Math.PI.toFloat()
+          for (i in 1..3) {
+            val sx = cx + cos(tailRad) * (outerRadius * 0.25f * i)
+            val sy = cy + sin(tailRad) * (outerRadius * 0.25f * i)
+            dotPaint.color = withAlpha(redGlow, (200 - i * 50).coerceAtLeast(50))
+            canvas.drawCircle(sx, sy, (3.8f - i * 0.8f) * density, dotPaint)
+          }
+        }
+
+        // Orbiting red embers
+        for (i in 0 until 4) {
+          val rad = Math.toRadians((phaseDeg * 1.2f + i * 90f).toDouble())
+          val px = cx + (ringR * 0.90f * cos(rad)).toFloat()
+          val py = cy + (ringR * 0.90f * sin(rad)).toFloat()
+          dotPaint.color = if (i % 2 == 0) redGlow else Color.parseColor("#FF8A80")
+          canvas.drawCircle(px, py, (2.0f + interactionBurst * 1.0f) * density * pulse, dotPaint)
+        }
+
+        // Glowing crimson core center
+        corePaint.color = redGlow
+        canvas.drawCircle(cx, cy, (5.8f + interactionBurst * 1.6f) * density * pulse, corePaint)
+        corePaint.color = Color.parseColor("#FFD6DC")
+        canvas.drawCircle(cx, cy, 2.2f * density, corePaint)
+      }
+
       AnimationPreset.JARVIS_HUD -> {
         ringPaint.shader = null
         ringPaint.strokeWidth = 2.4f * density

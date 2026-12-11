@@ -107,7 +107,7 @@ class FloatingWindowManager(
 
     createFloatingWindow(
       id = id,
-      title = "COSMIC Chat",
+      title = "LEGEND Chat",
       initialWidthDp = 310f,
       initialHeightDp = 390f,
       offsetIndex = 0,
@@ -149,7 +149,7 @@ class FloatingWindowManager(
         return card
       }
 
-      addBubble("COSMIC", "Chat ready! Ask anything or write a phone task (e.g. 'Open YouTube').", primary)
+      addBubble("LEGEND", "Chat ready! Ask anything or write a phone task (e.g. 'Open YouTube').", primary)
 
       val inputBar = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -214,11 +214,61 @@ class FloatingWindowManager(
 
         addBubble("You", prompt, OverlayStateBridge.tertiaryColor())
         if (taskRes.handled) {
-          addBubble("COSMIC Task", taskRes.summary, OverlayStateBridge.secondaryColor())
+          addBubble("LEGEND Task", taskRes.summary, OverlayStateBridge.secondaryColor())
           return
         }
 
         val aiClient = CosmicAppRuntime.getAiClient(context)
+        val hasKey = SecureKeyVault(context).hasSecret(provider.id)
+        if (taskRes.isVideoGenRequest) {
+          val spec = com.example.files.CommandMediaRouter.detectVideoGenerationCommand(prompt)
+            ?: com.example.files.VideoGenerationSpec(topic = prompt)
+          val replyView = addBubble("${agent.name} Video", "Planning scenes...", OverlayStateBridge.tertiaryColor())
+          OverlayStateBridge.setAiBusy(true)
+          activeJob?.cancel()
+          activeJob = scope.launch {
+            val docEngine = com.example.files.DocumentEngine(context)
+            val outcome = com.example.files.VideoGenerationEngine(context, docEngine)
+              .generateVideoForAgent(agent, provider, aiClient, spec, hasKey) { stepMsg ->
+                withContext(Dispatchers.Main) {
+                  replyView.text = "${agent.name} Video: $stepMsg"
+                  transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }
+                }
+              }
+            OverlayStateBridge.onFilesUpdated?.invoke()
+            withContext(Dispatchers.Main) {
+              outcome.onSuccess { res ->
+                replyView.text = "${agent.name} Video: ✅ ${res.record.fileName}\nTap to Play / Open"
+                replyView.setOnClickListener { docEngine.openExportExternal(context, res.record) }
+              }.onFailure { err ->
+                replyView.text = "${agent.name} Video: Failed (${err.message ?: "error"})"
+              }
+              OverlayStateBridge.setAiBusy(false)
+            }
+          }
+          return
+        }
+
+        if (taskRes.isFileCreateRequest) {
+          val spec = com.example.files.CommandMediaRouter.detectFileCreationCommand(prompt)
+          if (spec != null) {
+            val replyView = addBubble("${agent.name} File", "Creating ${spec.format.label}...", OverlayStateBridge.tertiaryColor())
+            OverlayStateBridge.setAiBusy(true)
+            activeJob?.cancel()
+            activeJob = scope.launch {
+              val docEngine = com.example.files.DocumentEngine(context)
+              val rec = docEngine.generateAndSaveAgentFile(agent, provider, aiClient, spec, hasKey)
+              OverlayStateBridge.onFilesUpdated?.invoke()
+              withContext(Dispatchers.Main) {
+                replyView.text = "${agent.name} File: ✅ Saved ${rec.fileName} (${rec.sizeBytes} bytes)\nTap to Open"
+                replyView.setOnClickListener { docEngine.openExportExternal(context, rec) }
+                OverlayStateBridge.setAiBusy(false)
+              }
+            }
+            return
+          }
+        }
+
         if (taskRes.requiresAutonomousLoop) {
           val replyView = addBubble("${agent.name} Control", "Reading screen & acting...", OverlayStateBridge.secondaryColor())
           OverlayStateBridge.setAiBusy(true)
@@ -245,11 +295,23 @@ class FloatingWindowManager(
           return
         }
 
-        val isOfflineOrNoKey = !OfflineAssistantEngine.isNetworkAvailable(context) ||
-          !SecureKeyVault(context).hasSecret(provider.id)
-        if (isOfflineOrNoKey) {
-          val offlineAns = OfflineAssistantEngine.answerOfflineChat(prompt, agent)
+        val onlineActive = OfflineAssistantEngine.isOnlineActive(context)
+        if (!onlineActive) {
+          val offlineAns = OfflineAssistantEngine.answerOfflineChat(prompt, agent, context = context)
           addBubble("${agent.name} (Offline)", offlineAns, primary)
+          return
+        }
+        if (!hasKey) {
+          val replyView = addBubble(agent.name, "Thinking...", primary)
+          activeJob?.cancel()
+          activeJob = scope.launch {
+            val webAns = com.example.ai.OnlineWebKnowledgeClient.searchWebAnswer(prompt, agent)
+            val finalAns = webAns ?: OfflineAssistantEngine.answerOfflineChat(prompt, agent, context = context)
+            withContext(Dispatchers.Main) {
+              replyView.text = "${agent.name}: $finalAns"
+              transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }
+            }
+          }
           return
         }
 
@@ -259,7 +321,7 @@ class FloatingWindowManager(
           AccessibilityBridge.getBestScreenSnapshot(preferExternal = true)
         } else null
         val sysPrompt = buildString {
-          append(agent.personality.ifBlank { "You are ${agent.name} inside COSMIC AI. Answer clearly in the user's language." })
+          append(agent.personality.ifBlank { "You are ${agent.name} inside LEGEND. Answer clearly in the user's language." })
           if (liveSnap != null && liveSnap.promptSummary.isNotBlank()) {
             append("\n\nLive Phone Screen Context (${liveSnap.packageName.ifBlank { "foreground" }}):\n")
             append(liveSnap.promptSummary.take(2400))
@@ -286,7 +348,7 @@ class FloatingWindowManager(
                   OverlayStateBridge.setAiBusy(false)
                 }
                 is StreamChunk.Failed -> {
-                  val fallback = OfflineAssistantEngine.answerOfflineChat(prompt, agent)
+                  val fallback = OfflineAssistantEngine.answerOfflineChat(prompt, agent, context = context)
                   replyView.text = "${agent.name} (Offline): $fallback"
                   OverlayStateBridge.setAiBusy(false)
                 }
@@ -565,16 +627,6 @@ class FloatingWindowManager(
           )
           listCol.addView(
             makeActionRow(
-              label = "🔔 Notifications & Quick Reply (${NotificationReaderBridge.notifications.value.size})",
-              subtitle = "Read unread notifications & send smart replies",
-              accent = tertiary,
-            ) {
-              closeWindow(id)
-              openNotificationsWindow(offsetIndex = 2)
-            },
-          )
-          listCol.addView(
-            makeActionRow(
               label = "+ Add Custom URL Window in Settings",
               subtitle = "Open Settings -> Windows URL Picker",
               accent = secondary,
@@ -651,107 +703,7 @@ class FloatingWindowManager(
           text = if (NotificationReaderBridge.isListenerEnabledInSystem(context)) {
             "No unread app notifications right now."
           } else {
-            "Enable 'COSMIC Notification Reader' in Settings -> Permissions to view & quick-reply to notifications."
-          }
-          setTextColor(textColor)
-          textSize = 13f
-          setPadding(dp(8f), dp(12f), dp(8f), dp(12f))
-        })
-      } else {
-        items.take(12).forEach { item ->
-          val card = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
-            background = GradientDrawable().apply {
-              cornerRadius = dp(12f).toFloat()
-              setColor(Color.argb(185, Color.red(surface), Color.green(surface), Color.blue(surface)))
-              setStroke(dp(1f), Color.argb(120, Color.red(primary), Color.green(primary), Color.blue(primary)))
-            }
-            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            lp.bottomMargin = dp(8f)
-            layoutParams = lp
-          }
-          card.addView(TextView(context).apply {
-            text = "${item.appName} • ${item.sender}"
-            setTextColor(primary)
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-          })
-          card.addView(TextView(context).apply {
-            text = item.message
-            setTextColor(textColor)
-            textSize = 12.5f
-          })
-          if (item.canDirectReply) {
-            val statusLbl = TextView(context).apply {
-              text = ""
-              setTextColor(tertiary)
-              textSize = 11f
-            }
-            val chipsRow = LinearLayout(context).apply {
-              orientation = LinearLayout.HORIZONTAL
-              setPadding(0, dp(6f), 0, dp(4f))
-            }
-            NotificationReaderBridge.suggestOfflineReplies(item).forEach { suggestion ->
-              chipsRow.addView(TextView(context).apply {
-                text = suggestion
-                setTextColor(Color.WHITE)
-                textSize = 11f
-                setPadding(dp(8f), dp(5f), dp(8f), dp(5f))
-                val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                lp.marginEnd = dp(5f)
-                layoutParams = lp
-                background = GradientDrawable().apply {
-                  cornerRadius = dp(8f).toFloat()
-                  setColor(Color.argb(165, Color.red(primary), Color.green(primary), Color.blue(primary)))
-                }
-                setOnClickListener {
-                  val res = NotificationReaderBridge.sendQuickReply(context, item.key, suggestion)
-                  statusLbl.text = res.getOrElse { it.message ?: "Reply failed" }
-                }
-              })
-            }
-            card.addView(chipsRow)
-            card.addView(statusLbl)
-          }
-          listCol.addView(card)
-        }
-      }
-      container.addView(scroll)
-    }
-  }
-
-  private fun openNotificationsWindow(offsetIndex: Int = 2) {
-    val id = "win_cosmic_notifications"
-    closeWindow(id)
-
-    createFloatingWindow(
-      id = id,
-      title = "Notifications & Reply",
-      initialWidthDp = 315f,
-      initialHeightDp = 410f,
-      offsetIndex = offsetIndex,
-      allowKeyboardFocus = true,
-    ) { container, _ ->
-      val textColor = OverlayStateBridge.textColor()
-      val primary = OverlayStateBridge.primaryColor()
-      val tertiary = OverlayStateBridge.tertiaryColor()
-      val surface = OverlayStateBridge.surfaceColor()
-
-      val scroll = ScrollView(context)
-      val listCol = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(10f), dp(8f), dp(10f), dp(10f))
-      }
-      scroll.addView(listCol)
-
-      val items = NotificationReaderBridge.notifications.value
-      if (items.isEmpty()) {
-        listCol.addView(TextView(context).apply {
-          text = if (NotificationReaderBridge.isListenerEnabledInSystem(context)) {
-            "No unread app notifications right now."
-          } else {
-            "Enable 'COSMIC Notification Reader' in Settings -> Permissions to view & quick-reply to notifications."
+            "Enable 'LEGEND Notification Reader' in Settings -> Permissions to view & quick-reply to notifications."
           }
           setTextColor(textColor)
           textSize = 13f

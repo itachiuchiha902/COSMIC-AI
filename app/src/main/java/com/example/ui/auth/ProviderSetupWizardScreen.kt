@@ -82,10 +82,10 @@ fun ProviderSetupWizardScreen(
   var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
 
   // AI Provider Form
-  var pType by remember { mutableStateOf(ProviderType.GEMINI) }
-  var pName by remember { mutableStateOf("My Gemini API") }
-  var pBaseUrl by remember { mutableStateOf(ProviderType.GEMINI.defaultBaseUrl) }
-  var pModel by remember { mutableStateOf(ProviderType.GEMINI.defaultModels.first()) }
+  var pType by remember { mutableStateOf(ProviderType.GPT6_ASTRA) }
+  var pName by remember { mutableStateOf(ProviderType.GPT6_ASTRA.label) }
+  var pBaseUrl by remember { mutableStateOf(ProviderType.GPT6_ASTRA.defaultBaseUrl) }
+  var pModel by remember { mutableStateOf(ProviderType.GPT6_ASTRA.defaultModels.first()) }
   var pKey by remember { mutableStateOf("") }
   var createAgent by remember { mutableStateOf(true) }
   var pTestMsg by remember { mutableStateOf<String?>(null) }
@@ -99,18 +99,22 @@ fun ProviderSetupWizardScreen(
   var dbAutoSync by remember { mutableStateOf(true) }
   var dbTestMsg by remember { mutableStateOf<String?>(null) }
 
+  var editKeyProvider by remember { mutableStateOf<ProviderConfig?>(null) }
+  var editKeyDraft by remember { mutableStateOf("") }
+  var editKeyStatus by remember { mutableStateOf<String?>(null) }
+
   Scaffold(
     containerColor = tokens.background,
     topBar = {
       TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = tokens.surface),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = tokens.background),
         navigationIcon = {
           IconButton(onClick = onClose, modifier = Modifier.testTag("close_setup_hub")) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = tokens.text)
           }
         },
         title = {
-          Text("Providers & Storage Hub", color = tokens.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text("AI Providers & Storage", color = tokens.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
       )
     },
@@ -166,6 +170,23 @@ fun ProviderSetupWizardScreen(
                     )
                   }
                 }
+                if (pType == ProviderType.GEMINI && viewModel.requiresFirebaseNotice) {
+                  Text(
+                    "Note: Built-in Cloud Gemini via Firebase is unavailable because Firebase setup was declined. You can paste your own Gemini API key below or keep LEGEND active with zero API keys.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.tertiary,
+                  )
+                } else if (pType == ProviderType.GPT6_ASTRA || pType == ProviderType.LOCAL_GGUF) {
+                  Text(
+                    if (pType == ProviderType.GPT6_ASTRA) {
+                      "Zero API key required — uses built-in LEGEND (or supply an optional OpenAI-compatible HTTPS URL + key)."
+                    } else {
+                      "Runs against a local OpenAI-compatible GGUF / Ollama endpoint (default http://127.0.0.1:11434/v1) with no cloud key required."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.tertiary,
+                  )
+                }
                 OutlinedTextField(
                   value = pName,
                   onValueChange = { pName = it },
@@ -190,7 +211,15 @@ fun ProviderSetupWizardScreen(
                 OutlinedTextField(
                   value = pKey,
                   onValueChange = { pKey = it },
-                  label = { Text("API Key") },
+                  label = {
+                    Text(
+                      if (pType == ProviderType.GPT6_ASTRA || pType == ProviderType.LOCAL_GGUF) {
+                        "API Key (Optional)"
+                      } else {
+                        "API Key"
+                      },
+                    )
+                  },
                   visualTransformation = PasswordVisualTransformation(),
                   singleLine = true,
                   modifier = Modifier.fillMaxWidth(),
@@ -270,26 +299,43 @@ fun ProviderSetupWizardScreen(
                   contentDescription = null,
                   tint = if (prov.active) tokens.primary else tokens.icon,
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(prov.displayName, style = MaterialTheme.typography.titleSmall, color = tokens.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                  Text(
-                    "${prov.resolvedType().label} • ${prov.selectedModel} • ${if (hasKey) "Key Saved" else "No Key"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tokens.icon,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-                if (providers.size > 1) {
-                  IconButton(onClick = { viewModel.removeProvider(prov.id) }) {
-                    Icon(Icons.Default.Delete, contentDescription = "Remove provider", tint = tokens.quaternary)
+                  Column(modifier = Modifier.weight(1f)) {
+                    val pTypeResolved = prov.resolvedType()
+                    val statusTag = when {
+                      hasKey -> "Key Saved (Online Cloud)"
+                      pTypeResolved == ProviderType.GPT6_ASTRA -> "Built-In LEGEND (Zero Key)"
+                      pTypeResolved == ProviderType.LOCAL_GGUF -> "Local GGUF Server (Zero Key)"
+                      else -> "No Key (Online Web / Offline)"
+                    }
+                    Text(prov.displayName, style = MaterialTheme.typography.titleSmall, color = tokens.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                      "${pTypeResolved.label} • ${prov.selectedModel} • $statusTag",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = tokens.icon,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  TextButton(
+                    onClick = {
+                      editKeyProvider = prov
+                      editKeyDraft = ""
+                      editKeyStatus = null
+                    },
+                    modifier = Modifier.testTag("edit_key_${prov.id}"),
+                  ) {
+                    Text(if (hasKey) "Edit Key" else "Add Key", maxLines = 1)
+                  }
+                  if (providers.size > 1) {
+                    IconButton(onClick = { viewModel.removeProvider(prov.id) }) {
+                      Icon(Icons.Default.Delete, contentDescription = "Remove provider", tint = tokens.quaternary)
+                    }
                   }
                 }
               }
             }
           }
-        }
-      } else {
+        } else {
         LazyColumn(
           modifier = Modifier
             .fillMaxSize()
@@ -452,5 +498,66 @@ fun ProviderSetupWizardScreen(
         }
       }
     }
+  }
+
+  if (editKeyProvider != null) {
+    val target = editKeyProvider!!
+    androidx.compose.material3.AlertDialog(
+      onDismissRequest = { editKeyProvider = null },
+      title = { Text("API Key for ${target.displayName}") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            "Model: ${target.selectedModel} (${target.resolvedType().label})",
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.icon,
+          )
+          OutlinedTextField(
+            value = editKeyDraft,
+            onValueChange = { editKeyDraft = it },
+            label = { Text("Paste API Key") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          editKeyStatus?.let { st ->
+            Text(st, style = MaterialTheme.typography.bodySmall, color = tokens.primary)
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (editKeyDraft.isNotBlank()) {
+              viewModel.saveProviderWithKey(
+                config = target.copy(active = true),
+                apiKey = editKeyDraft,
+                createCompanionAgent = false,
+              )
+              editKeyProvider = null
+            }
+          },
+        ) { Text("Save Key") }
+      },
+      dismissButton = {
+        Row {
+          TextButton(
+            onClick = {
+              editKeyStatus = "Testing..."
+              scope.launch {
+                val res = viewModel.testProviderConnection(
+                  target.resolvedType(),
+                  editKeyDraft,
+                  target.baseUrl,
+                  target.selectedModel,
+                )
+                editKeyStatus = res.fold(onSuccess = { "OK: $it" }, onFailure = { "Error: ${it.message}" })
+              }
+            },
+          ) { Text("Test") }
+          TextButton(onClick = { editKeyProvider = null }) { Text("Cancel") }
+        }
+      },
+    )
   }
 }

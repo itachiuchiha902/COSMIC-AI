@@ -19,10 +19,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartToy
@@ -34,6 +38,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AgentProfile
 import com.example.data.model.ProjectWorkspace
 import com.example.data.model.SkillDefinition
+import com.example.data.model.SpecialistAgentRole
 import com.example.files.ExportFileFormat
 import com.example.ui.CosmicViewModel
 import com.example.ui.theme.LocalCosmicTheme
@@ -89,6 +95,10 @@ fun AgentsDirectoryScreen(
   var name by remember { mutableStateOf("") }
   var wakeWord by remember { mutableStateOf("") }
   var personality by remember { mutableStateOf("Helpful AI specialist agent.") }
+  var selectedRole by remember { mutableStateOf(SpecialistAgentRole.MAIN_INTELLIGENCE) }
+  var allowWebSearch by remember { mutableStateOf(true) }
+  var allowTerminalCodex by remember { mutableStateOf(true) }
+  var enableSharedBrainMemory by remember { mutableStateOf(true) }
 
   Scaffold(
     containerColor = tokens.background,
@@ -188,6 +198,35 @@ fun AgentsDirectoryScreen(
               Text("Playing voice preview ($selectedVoice)...", style = MaterialTheme.typography.labelSmall, color = tokens.tertiary)
             }
 
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              FilterChip(
+                selected = allowWebSearch,
+                onClick = { allowWebSearch = !allowWebSearch },
+                label = { Text("Web Search Allowed") },
+              )
+              FilterChip(
+                selected = allowTerminalCodex,
+                onClick = { allowTerminalCodex = !allowTerminalCodex },
+                label = { Text("Terminal / Codex Allowed") },
+              )
+              FilterChip(
+                selected = enableSharedBrainMemory,
+                onClick = { enableSharedBrainMemory = !enableSharedBrainMemory },
+                label = { Text("Shared Brain Memory") },
+                modifier = Modifier.testTag("agent_shared_brain_chip"),
+              )
+            }
+            Text("4. Specialist Brain Role", style = MaterialTheme.typography.labelLarge, color = tokens.primary)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              SpecialistAgentRole.entries.forEach { role ->
+                FilterChip(
+                  selected = selectedRole == role,
+                  onClick = { selectedRole = role },
+                  label = { Text(role.title, maxLines = 1) },
+                )
+              }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
               OutlinedButton(
                 onClick = {
@@ -198,6 +237,7 @@ fun AgentsDirectoryScreen(
                   viewModel.voiceEngine.speakForAgent(
                     "Hello, I am ${sampleAgent.name} using the $selectedVoice voice.",
                     sampleAgent,
+                    selectedProvider,
                   )
                 },
                 modifier = Modifier.weight(1f),
@@ -219,6 +259,10 @@ fun AgentsDirectoryScreen(
                         providerType = selectedProvider.providerType,
                         modelId = selectedProvider.selectedModel,
                         voiceName = selectedVoice,
+                        allowWebSearch = allowWebSearch,
+                        allowTerminalCodex = allowTerminalCodex,
+                        specialistRole = selectedRole.name,
+                        enableSharedBrainMemory = enableSharedBrainMemory,
                       ),
                     )
                     name = ""
@@ -257,18 +301,35 @@ fun AgentsDirectoryScreen(
           ) {
             Icon(Icons.Default.CheckCircle, contentDescription = null, tint = if (isCurrent) tokens.primary else tokens.icon)
             Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
               Text(ag.name, style = MaterialTheme.typography.titleSmall, color = tokens.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
               Text(
-                "${matchedProv?.displayName ?: ag.providerType} • ${ag.modelId} • Voice: ${ag.voiceName}",
+                "${matchedProv?.displayName ?: ag.providerType} • ${ag.modelId} • ${ag.resolvedRole().title} • Voice: ${ag.voiceName}",
                 style = MaterialTheme.typography.labelSmall,
                 color = tokens.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
               Text(ag.personality, style = MaterialTheme.typography.bodySmall, color = tokens.icon, maxLines = 2, overflow = TextOverflow.Ellipsis)
+              FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FilterChip(
+                  selected = ag.allowWebSearch,
+                  onClick = { viewModel.toggleAgentCapabilities(ag.id, allowWebSearch = !ag.allowWebSearch) },
+                  label = { Text("Web Search", style = MaterialTheme.typography.labelSmall) },
+                )
+                FilterChip(
+                  selected = ag.allowTerminalCodex,
+                  onClick = { viewModel.toggleAgentCapabilities(ag.id, allowTerminalCodex = !ag.allowTerminalCodex) },
+                  label = { Text("Terminal Codex", style = MaterialTheme.typography.labelSmall) },
+                )
+                FilterChip(
+                  selected = ag.enableSharedBrainMemory,
+                  onClick = { viewModel.toggleAgentCapabilities(ag.id, enableSharedBrainMemory = !ag.enableSharedBrainMemory) },
+                  label = { Text("Shared Memory", style = MaterialTheme.typography.labelSmall) },
+                )
+              }
             }
-            IconButton(onClick = { viewModel.voiceEngine.speakForAgent("Hello, I am ${ag.name}, speaking with ${ag.voiceName}.", ag) }) {
+            IconButton(onClick = { viewModel.voiceEngine.speakForAgent("Hello, I am ${ag.name}, speaking with ${ag.voiceName}.", ag, matchedProv) }) {
               Icon(Icons.Default.VolumeUp, contentDescription = "Preview Voice", tint = tokens.tertiary)
             }
             if (agents.size > 1) {
@@ -384,6 +445,11 @@ fun SkillsDirectoryScreen(
           }
         },
         title = { Text("Modular AI Skills", color = tokens.text) },
+        actions = {
+          TextButton(onClick = { viewModel.navigateWorkspace(com.example.data.model.WorkspaceDrawerDest.ROUTINES) }) {
+            Text("Routines")
+          }
+        },
       )
     },
   ) { innerPadding ->
@@ -444,7 +510,7 @@ fun SkillsDirectoryScreen(
   }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FilesVaultScreen(
   viewModel: CosmicViewModel,
@@ -452,8 +518,14 @@ fun FilesVaultScreen(
 ) {
   val tokens = LocalCosmicTheme.current
   val files by viewModel.generatedFiles.collectAsStateWithLifecycle()
+  val agents by viewModel.agents.collectAsStateWithLifecycle()
+  val vaultBusy by viewModel.vaultBusy.collectAsStateWithLifecycle()
 
-  var title by remember { mutableStateOf("cosmic_note") }
+  var selectedAgentId by remember(agents) { mutableStateOf(viewModel.activeAgent().id) }
+  var aiTopicPrompt by remember { mutableStateOf("") }
+  var landscapeVideo by remember { mutableStateOf(false) }
+
+  var title by remember { mutableStateOf("legend_note") }
   var body by remember { mutableStateOf("") }
 
   Scaffold(
@@ -466,7 +538,7 @@ fun FilesVaultScreen(
             Icon(Icons.Default.Menu, contentDescription = "Open drawer", tint = tokens.text)
           }
         },
-        title = { Text("Files & Exports", color = tokens.text) },
+        title = { Text("Files, PDF & Video Vault", color = tokens.text) },
       )
     },
   ) { innerPadding ->
@@ -482,21 +554,106 @@ fun FilesVaultScreen(
           colors = CardDefaults.cardColors(containerColor = tokens.surface),
           modifier = Modifier
             .fillMaxWidth()
+            .border(1.dp, tokens.primary.copy(alpha = 0.65f), RoundedCornerShape(16.dp)),
+        ) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("All-Agents File & Video Studio", style = MaterialTheme.typography.titleMedium, color = tokens.primary)
+            Text(
+              "Pick any agent to generate real PDF/Code/CSV/HTML files or HD MP4 videos (also works via Chat, Voice & Overlay).",
+              style = MaterialTheme.typography.bodySmall,
+              color = tokens.icon,
+            )
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              agents.forEach { ag ->
+                FilterChip(
+                  selected = ag.id == selectedAgentId,
+                  onClick = { selectedAgentId = ag.id },
+                  label = { Text(ag.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
+              }
+            }
+
+            OutlinedTextField(
+              value = aiTopicPrompt,
+              onValueChange = { aiTopicPrompt = it },
+              label = { Text("Topic / File or Video Prompt") },
+              placeholder = { Text("e.g. Solar system PDF / Sunset mountains") },
+              minLines = 2,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("vault_ai_topic_input"),
+            )
+
+            if (vaultBusy) {
+              LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Button(
+                onClick = {
+                  viewModel.generateAgentVideoFromVault(selectedAgentId, aiTopicPrompt, landscape = landscapeVideo)
+                },
+                enabled = !vaultBusy,
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("vault_generate_video_btn"),
+              ) {
+                Icon(Icons.Default.Movie, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Generate MP4 Video", maxLines = 1)
+              }
+              FilterChip(
+                selected = landscapeVideo,
+                onClick = { landscapeVideo = !landscapeVideo },
+                label = { Text(if (landscapeVideo) "16:9" else "9:16") },
+              )
+            }
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              listOf(
+                ExportFileFormat.PDF,
+                ExportFileFormat.MARKDOWN,
+                ExportFileFormat.TEXT,
+                ExportFileFormat.CSV,
+                ExportFileFormat.HTML,
+                ExportFileFormat.JSON,
+                ExportFileFormat.PYTHON,
+                ExportFileFormat.KOTLIN,
+              ).forEach { fmt ->
+                OutlinedButton(
+                  onClick = { viewModel.generateAgentFileFromVault(selectedAgentId, aiTopicPrompt, fmt) },
+                  enabled = !vaultBusy,
+                  modifier = Modifier.testTag("vault_ai_gen_${fmt.extension}"),
+                ) {
+                  Text(".${fmt.extension.uppercase()}", maxLines = 1)
+                }
+              }
+            }
+          }
+        }
+      }
+
+      item {
+        Card(
+          colors = CardDefaults.cardColors(containerColor = tokens.surface),
+          modifier = Modifier
+            .fillMaxWidth()
             .border(1.dp, tokens.border, RoundedCornerShape(16.dp)),
         ) {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Generate File", style = MaterialTheme.typography.titleMedium, color = tokens.text)
+            Text("Manual Quick Export", style = MaterialTheme.typography.titleMedium, color = tokens.text)
             OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("File Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("Content") }, minLines = 3, modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-              OutlinedButton(onClick = { viewModel.exportDocument(title, body, ExportFileFormat.MARKDOWN) }, modifier = Modifier.weight(1f)) {
-                Text(".MD")
-              }
-              OutlinedButton(onClick = { viewModel.exportDocument(title, body, ExportFileFormat.TEXT) }, modifier = Modifier.weight(1f)) {
-                Text(".TXT")
-              }
-              OutlinedButton(onClick = { viewModel.exportDocument(title, body, ExportFileFormat.CSV) }, modifier = Modifier.weight(1f)) {
-                Text(".CSV")
+            OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("Content") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              listOf(ExportFileFormat.PDF, ExportFileFormat.MARKDOWN, ExportFileFormat.TEXT, ExportFileFormat.CSV, ExportFileFormat.HTML).forEach { fmt ->
+                OutlinedButton(onClick = { viewModel.exportDocument(title, body, fmt) }) {
+                  Text(".${fmt.extension.uppercase()}")
+                }
               }
             }
           }
@@ -504,11 +661,13 @@ fun FilesVaultScreen(
       }
 
       items(files, key = { it.id }) { rec ->
+        val isVideo = rec.fileName.endsWith(".mp4", ignoreCase = true)
         Card(
           colors = CardDefaults.cardColors(containerColor = tokens.surface),
           modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, tokens.border, RoundedCornerShape(14.dp)),
+            .border(1.dp, if (isVideo) tokens.tertiary.copy(alpha = 0.6f) else tokens.border, RoundedCornerShape(14.dp))
+            .clickable { viewModel.openOrPlayGeneratedFile(rec) },
         ) {
           Row(
             modifier = Modifier
@@ -516,9 +675,23 @@ fun FilesVaultScreen(
               .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
+            Icon(
+              imageVector = if (isVideo) Icons.Default.Movie else Icons.Default.Description,
+              contentDescription = null,
+              tint = if (isVideo) tokens.tertiary else tokens.primary,
+              modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
               Text(rec.fileName, style = MaterialTheme.typography.titleSmall, color = tokens.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
               Text("${rec.formatLabel} • ${rec.sizeBytes} bytes", style = MaterialTheme.typography.bodySmall, color = tokens.icon)
+            }
+            IconButton(onClick = { viewModel.openOrPlayGeneratedFile(rec) }) {
+              Icon(
+                imageVector = if (isVideo) Icons.Default.PlayArrow else Icons.AutoMirrored.Filled.OpenInNew,
+                contentDescription = if (isVideo) "Play video" else "Open file",
+                tint = if (isVideo) tokens.tertiary else tokens.primary,
+              )
             }
             IconButton(onClick = { viewModel.shareExport(rec) }) {
               Icon(Icons.Default.Share, contentDescription = "Share file", tint = tokens.primary)

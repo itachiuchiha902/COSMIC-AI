@@ -24,6 +24,11 @@ object OfflineAssistantEngine {
     }.getOrDefault(false)
   }
 
+  fun isOnlineActive(
+    context: Context,
+    forceOffline: Boolean = com.example.services.CosmicAppRuntime.isForceOffline(context),
+  ): Boolean = !forceOffline && isNetworkAvailable(context)
+
   fun findOfflineNodeMatch(snap: ScreenSnapshot?, targetQuery: String): ScreenNodeInfo? {
     if (snap == null || targetQuery.isBlank()) return null
     val q = targetQuery.trim().lowercase(Locale.ROOT)
@@ -42,10 +47,22 @@ object OfflineAssistantEngine {
     prompt: String,
     agent: AgentProfile,
     recentHistory: List<ChatMessage> = emptyList(),
+    context: Context? = null,
+    attachmentNames: List<String> = emptyList(),
   ): String {
     val clean = prompt.trim()
     val lower = clean.lowercase(Locale.ROOT)
     val wantsHinglish = looksHinglishOrHindi(lower)
+
+    if (attachmentNames.isNotEmpty()) {
+      val filesDesc = attachmentNames.joinToString(", ")
+      val baseBrain = OfflineBrainEngine.answerWithoutApi(clean, agent, recentHistory, context)
+      return if (baseBrain != null) {
+        "Attached ($filesDesc):\n\n$baseBrain"
+      } else {
+        "Received attachment(s): $filesDesc.\n${agent.name} has queued your files locally. Ask a specific question (summarize, create a PDF/CSV/HTML report, or run a task with them)!"
+      }
+    }
 
     // 1. Live Date / Time queries
     if (matchesAny(lower, "what time", "current time", "time kya", "kitne baje", "samay", "tell me the time")) {
@@ -60,89 +77,149 @@ object OfflineAssistantEngine {
     // 2. Unit conversions
     tryUnitConversion(lower, wantsHinglish)?.let { return it }
 
-    // 3. Math & Percentage solver
+    // 3. Math & Percentage solver (simple)
     trySolveMath(clean, lower, wantsHinglish)?.let { return it }
 
-    // 4. Identity & Conversational Small Talk
+    // 4. Procedural Offline Brain (Code, Writing, Bracket Math, EMI/BMI/SIP, Translate, Follow-ups)
+    OfflineBrainEngine.answerProceduralWithoutApi(clean, agent, recentHistory)?.let { return it }
+
+    // 5. Exact Knowledge Lookup (keeps crisp exact answers for GK queries)
+    findKnowledgeAnswer(lower)?.let { kbAns ->
+      return kbAns
+    }
+
+    // 6. Heavyweight Bundled JSON Knowledge Corpus (`legend_offline_brain.json` + built-in fallback)
+    OfflineBrainEngine.answerCorpusWithoutApi(clean, context)?.let { richAns ->
+      return richAns
+    }
+
+    // 6. Identity & Conversational Small Talk
     if (matchesAny(lower, "who are you", "what is your name", "tum kaun ho", "aap kaun", "apka naam", "tumhara naam", "introduce yourself")) {
       val nick = agent.wakeWord.ifBlank { agent.name }
       return if (wantsHinglish) {
-        "Main ${agent.name} (nickname: $nick) hoon — aapka offline aur online COSMIC AI assistant. Bina internet ke bhi main normal chat, Q&A, calculations, aur apps/phone tasks kar sakta hoon."
+        "Main ${agent.name} (nickname: $nick) hoon — aapka built-in offline aur online LEGEND assistant. Bina kisi API key ya internet ke bhi main chats, coding, writing, GK, math/EMI, files/videos/apps banana, aur phone ke saare bade tasks kar sakta hoon."
       } else {
-        "I am ${agent.name} (wake word: $nick), your COSMIC AI assistant. Even offline, I can chat with you, answer questions, solve math, and run local phone tasks."
+        "I am ${agent.name} (wake word: $nick), your built-in offline + online LEGEND assistant. Even without any API key or internet, I handle conversations, coding, writing, math/EMI/BMI, app/file/video creation, and full multi-step phone tasks."
       }
     }
 
     if (matchesAny(lower, "what can you do", "help", "kya kar sakte", "offline kya")) {
       return if (wantsHinglish) {
-        "${agent.name} offline me bhi: 1) Normal chat & GK Q&A, 2) Math aur unit conversions, 3) Apps kholna, Torch ON/OFF, Calls, Screen reading, aur Routines chala sakta hai."
+        "${agent.name} bina API aur offline me bhi:\n• Normal chat, coding, emails, poems, essays, GK & translations\n• Math, percentages, EMI/SIP, BMI & unit conversions\n• Android APKs, Web Apps, PDF/Python/HTML files & HD MP4 videos banana\n• Bade phone tasks (YouTube, Instagram, WhatsApp, Calls, Alarms, Torch, Screen Reader)"
       } else {
-        "${agent.name} works offline for casual chat, Q&A knowledge, math & unit conversions, launching apps, toggling flashlight, reading screen nodes, and running offline commands."
+        "${agent.name} works 100% locally without an API key for:\n• Conversational chat, code generation, writing (emails/essays/poems/plans) & Q&A\n• Math, percentages, EMI/SIP/BMI & unit conversions\n• Building Apps/APKs, PDFs/Scripts & HD MP4 videos\n• Multi-step phone control, calls, alarms, screen reading & routines"
       }
     }
 
     if (matchesAny(lower, "kaise ho", "kya haal", "how are you", "sab theek", "how r u")) {
       return if (wantsHinglish) {
-        "Main bilkul badhiya hoon! ${agent.name} offline mode me bhi ready hai. Boliye aaj kya help karun?"
+        "Main bilkul badhiya hoon! ${agent.name} bina API ke bhi poori tarah ready hai. Boliye aaj kya kaam karna hai ya kis topic par baat karni hai?"
       } else {
-        "Doing great and running smoothly in offline mode! How can ${agent.name} help you right now?"
+        "Doing great and running at full speed! ${agent.name} works with zero API required—what would you like to chat about or get done today?"
       }
     }
 
-    if (lower in listOf("hi", "hello", "hey", "hii", "namaste", "salam", "yo", "hola") ||
+    if (lower in listOf("hi", "hello", "hey", "hii", "namaste", "salam", "yo", "hola", "namaskar") ||
       lower.startsWith("hi ") || lower.startsWith("hello ") || lower.startsWith("hey ")
     ) {
       return if (wantsHinglish) {
-        "Hello! Main ${agent.name} hoon. Aap bina internet ke bhi mujhse sawal pooch sakte hain ya phone tasks kara sakte hain."
+        "Hello! Main ${agent.name} hoon. Aap mujhse bina API key ya internet ke bhi chat kar sakte hain, sawal pooch sakte hain, code/files banwa sakte hain, ya phone ka koi bhi bada task kara sakte hain."
       } else {
-        "Hey! ${agent.name} here in offline mode. Ask me any question, calculation, or phone task!"
+        "Hey! I'm ${agent.name}, ready right on your device. Ask anything, generate code/apps/videos, or give me a phone automation task—no API key needed!"
       }
     }
 
     if (matchesAny(lower, "good morning", "suprabhat")) {
-      return if (wantsHinglish) "Good Morning! Aaj ka din productive aur awesome rahe. Bataiye kya kaam shuru karein?" else "Good morning! Hope you have a focused and great day ahead. What shall we tackle first?"
+      return if (wantsHinglish) "Good Morning! Aaj ka din shandar aur productive rahe. Boliye aaj pehla kaam kya karein?" else "Good morning! Wishing you a focused, productive day ahead. What shall we tackle first?"
+    }
+    if (matchesAny(lower, "good evening", "shubh sandhya")) {
+      return if (wantsHinglish) "Good Evening! Din kaisa raha? Bataiye aaj kya help karun." else "Good evening! How did your day go? Let me know how I can help."
     }
     if (matchesAny(lower, "good night", "shubh ratri")) {
-      return if (wantsHinglish) "Good Night! Aaram se soiye, subah phir milte hain." else "Good night! Rest well and catch you tomorrow."
+      return if (wantsHinglish) "Good Night! Aaram se soiye, subah naye energy ke saath milte hain." else "Good night! Rest well and see you tomorrow."
     }
     if (matchesAny(lower, "thank you", "thanks", "shukriya", "dhanyavad", "thx")) {
-      return if (wantsHinglish) "Welcome! Jab bhi zarurat ho ${agent.name} ko bol dijiyega." else "You're welcome! Anytime you need help, ${agent.name} is ready."
+      return if (wantsHinglish) "Hamesha swagat hai! Jab bhi zarurat ho bas ${agent.name} ko bol dijiyega." else "You're very welcome! Anytime you need anything, just ask ${agent.name}."
     }
 
     if (matchesAny(lower, "tell me a joke", "joke sunao", "funny", "chutkula")) {
+      val jokes = if (wantsHinglish) listOf(
+        "Teacher: 'Batao bijli kahan se aati hai?' Student: 'Mama ke ghar se!' Teacher: 'Kaise?' Student: 'Kyunki jab bhi light jaati hai papa kehte hain—saalo ne fir kaat di!'",
+        "Ek programmer dost se bola: 'Mere paas 2 problems hain — ek memory leak hai aur dusri... yaad nahi aa rahi!'",
+      ) else listOf(
+        "Why do programmers prefer dark mode? Because light attracts bugs!",
+        "A SQL query walks into a bar, approaches two tables, and asks: 'May I join you?'",
+      )
+      return jokes[(System.currentTimeMillis() % jokes.size).toInt()]
+    }
+
+    if (matchesAny(lower, "motivat", "quote", "vichar", "inspire")) {
       return if (wantsHinglish) {
-        "Ek programmer dost se bola: 'Mere paas 2 problems hain — ek memory leak hai aur dusri... yaad nahi aa rahi!'"
+        "Bade results ek din me nahi aate, par har din liya gaya ek chhota action aapko sabse aage le jaata hai. Aaj ek goal choose kijiye aur abhi shuru kijiye!"
       } else {
-        "Why do programmers prefer dark mode? Because light attracts bugs!"
+        "Discipline beats motivation when things get hard: take one concrete step today, test it, and let momentum carry you forward."
       }
     }
 
-    if (matchesAny(lower, "motivat", "quote", "vichar")) {
-      return if (wantsHinglish) {
-        "Chhote consistent steps har roz lene se bada result banta hai — aaj ek kaam poora karke momentum pakdo!"
-      } else {
-        "Consistency beats intensity: small daily steps compound into breakthroughs."
-      }
-    }
-
-    // 5. Offline Knowledge Q&A matching
-    findKnowledgeAnswer(lower)?.let { kbAns ->
-      return kbAns
-    }
-
-    // 6. Recall recent session context if asking about earlier chat
-    if (matchesAny(lower, "earlier", "previous", "pehle kya", "remember", "last message")) {
+    // 7. Recall recent session context if asking about earlier chat
+    if (matchesAny(lower, "earlier", "previous", "pehle kya", "remember", "last message", "kya baat hui")) {
       val prev = recentHistory.lastOrNull { it.text.isNotBlank() }?.text
       if (!prev.isNullOrBlank()) {
-        return if (wantsHinglish) "Pichli baat jo save hai: \"${prev.take(180)}\"" else "From your recent conversation: \"${prev.take(180)}\""
+        return if (wantsHinglish) "Pichli baat jo save hai: \"${prev.take(220)}\"" else "From your recent conversation: \"${prev.take(220)}\""
       }
     }
 
-    // 7. Honest graceful fallback when offline and topic needs live internet/cloud LLM
+    // 8. Conversational Intelligent Local Synthesis (No API-key nagging!)
+    val topicSnippet = clean.take(120)
     return if (wantsHinglish) {
-      "Abhi phone offline hai (ya AI API key connected nahi hai), isliye ${agent.name} offline brain par chal raha hai. Main normal chat, GK sawal (Science, Capitals, Tech, History), math/conversions, aur device tasks (apps open, torch, calls, settings) bina internet ke kar sakta hoon."
+      "Samjha — \"$topicSnippet\" ke liye ${agent.name} ka smart approach:\n" +
+        "1) Pehle exact goal ya problem clearly decide karein.\n" +
+        "2) Agar aapko is par code, PDF notes, HTML page, video ya Android App chahiye to seedha boliye (jaise: \"$topicSnippet par PDF banao\" ya \"app build karo\").\n" +
+        "3) Agar phone par koi multi-step kaam karwana hai (jaise WhatsApp/Instagram/YouTube/Alarm/Call), to step-by-step order de sakte hain — bina API ke poora kaam ho jayega!"
     } else {
-      "${agent.name} is currently running in offline mode (no internet or active cloud API key). I can answer offline Q&A topics (science, world capitals, tech, coding), solve math & unit conversions, chat normally, or execute offline device tasks."
+      "Got it — here is how ${agent.name} can take \"$topicSnippet\" forward right now (zero API needed):\n" +
+        "• Need writing or code? Ask me to write an email, essay, poem, workout/study plan, Python/Kotlin/HTML code, or translate it.\n" +
+        "• Need a deliverable? Say \"create a PDF / HTML / Python file\" or \"generate a video\" on this topic, or open App Builder.\n" +
+        "• Need phone automation? Tell me the full multi-step command (open app, search, navigate, message, set alarm, call) and I'll run it locally!"
+    }
+  }
+
+  fun answerForCollabRound(
+    topic: String,
+    agent: AgentProfile,
+    round: Int,
+    previousSummary: String = "",
+    context: Context? = null,
+  ): String {
+    val clean = topic.trim()
+    val lower = clean.lowercase(Locale.ROOT)
+    val direct = findKnowledgeAnswer(lower)
+      ?: OfflineBrainEngine.answerWithoutApi(clean, agent, emptyList(), context)
+      ?: trySolveMath(clean, lower, looksHinglishOrHindi(lower))
+    val angle = when {
+      agent.name.contains("jarvis", ignoreCase = true) || agent.personality.contains("engineer", ignoreCase = true) ->
+        "Architecture & execution breakdown"
+      round == 1 -> "Core strategy & immediate action steps"
+      round == 2 -> "Risk checks, optimizations & edge cases"
+      else -> "Final synthesis & ready-to-execute plan"
+    }
+    return buildString {
+      append("[${agent.name} • $angle (Round $round)] ")
+      if (direct != null && round == 1) {
+        append(direct)
+      } else {
+        val prevNote = previousSummary.take(90).takeIf { it.isNotBlank() && round > 1 }
+        if (prevNote != null) {
+          append("Building on \"$prevNote...\", ")
+        }
+        append(
+          when (round) {
+            1 -> "For \"$clean\", start by breaking the objective into clear milestones, leveraging on-device execution directly, and completing the highest-impact step first."
+            2 -> "Checking reliability for \"$clean\": verify permissions/targets, keep automatic retry & scroll fallbacks active, and validate outputs cleanly."
+            else -> "Final blueprint for \"$clean\": execute step-by-step locally, run self-checks, and save deliverables cleanly."
+          },
+        )
+      }
     }
   }
 
@@ -222,7 +299,9 @@ object OfflineAssistantEngine {
       .replace("?", "")
       .trim()
 
-    val exprRegex = Regex("(-?\\d+(?:\\.\\d+)?)\\s*([+\\-*/x×^])\\s*(-?\\d+(?:\\.\\d+)?)")
+    OfflineBrainEngine.tryEvaluateFullMathExpression(clean, lower, wantsHinglish)?.let { return it }
+
+    val exprRegex = Regex("^(-?\\d+(?:\\.\\d+)?)\\s*([+\\-*/x×^])\\s*(-?\\d+(?:\\.\\d+)?)$")
     val match = exprRegex.find(normalized)
     if (match != null && normalized.length <= 42) {
       val a = match.groupValues[1].toDoubleOrNull() ?: return null
@@ -280,6 +359,10 @@ object OfflineAssistantEngine {
     KbEntry(listOf("dna"), "DNA (Deoxyribonucleic Acid) is the double-helix molecule carrying genetic instructions in almost all living organisms."),
     KbEntry(listOf("newton", "laws of motion"), "Newton's 3 laws of motion: 1) Inertia (objects stay at rest or uniform motion unless acted on), 2) F = m × a, 3) Every action has an equal and opposite reaction."),
     KbEntry(listOf("oxygen", "o2"), "Oxygen (O2) makes up about 21% of Earth's atmosphere and is essential for cellular respiration."),
+    KbEntry(listOf("html", "css", "javascript"), "HTML structures webpage content, CSS styles visual layout/colors/animations, and JavaScript adds interactive logic in the browser."),
+    KbEntry(listOf("api", "rest api", "json"), "An API (Application Programming Interface) lets two apps talk cleanly; REST APIs commonly exchange structured data in JSON over HTTPS."),
+    KbEntry(listOf("black hole", "space", "universe"), "A black hole is a region of spacetime where gravity is so strong that nothing—not even light—can escape beyond the event horizon."),
+    KbEntry(listOf("vitamin", "health", "immunity"), "Key vitamins include Vitamin C (immunity & healing), Vitamin D (bones & calcium absorption from sunlight), Vitamin A (vision), and B-complex (energy metabolism)."),
   )
 
   private fun findKnowledgeAnswer(lower: String): String? {
@@ -298,5 +381,127 @@ object OfflineAssistantEngine {
       }
     }
     return bestAnswer
+  }
+
+  fun generateOfflineFileContent(
+    spec: com.example.files.FileCreationSpec,
+    agent: AgentProfile,
+    context: Context? = null,
+  ): String {
+    val topicClean = spec.topicPrompt
+      .replace(Regex("(?i)\\b(create|make|generate|build|save|export|banao|banado|karo|file|pdf|csv|html|json|python|kotlin|js|txt|md)\\b"), " ")
+      .replace(Regex("\\s+"), " ")
+      .trim()
+      .ifBlank { spec.title.replace('_', ' ') }
+    val knowledgeHint = findKnowledgeAnswer(topicClean.lowercase(Locale.ROOT))
+      ?: OfflineBrainEngine.answerWithoutApi(topicClean, agent, emptyList(), context).orEmpty()
+
+    return when (spec.format) {
+      com.example.files.ExportFileFormat.PYTHON -> {
+        val codeAns = OfflineBrainEngine.answerWithoutApi("write python code $topicClean", agent, emptyList(), context)
+          ?.substringAfter("```python\n")?.substringBeforeLast("```")?.trim()
+        codeAns?.takeIf { it.length > 30 } ?: """
+          # Generated offline by ${agent.name} (LEGEND)
+          # Task: $topicClean
+
+          def main():
+              topic = "$topicClean"
+              items = ["Step 1: Initialize", "Step 2: Process $topicClean", "Step 3: Export Result"]
+              print(f"=== {topic.upper()} ===")
+              for idx, step in enumerate(items, start=1):
+                  print(f"{idx}. {step}")
+
+          if __name__ == "__main__":
+              main()
+        """.trimIndent()
+      }
+      com.example.files.ExportFileFormat.KOTLIN -> """
+        // Generated offline by ${agent.name} (LEGEND)
+        package generated
+
+        data class LegendTask(val title: String, val status: String = "READY")
+
+        fun main() {
+            val task = LegendTask("$topicClean")
+            println("Running: ${'$'}{task.title} [${'$'}{task.status}]")
+        }
+      """.trimIndent()
+      com.example.files.ExportFileFormat.JAVASCRIPT -> """
+        // Generated offline by ${agent.name} (LEGEND)
+        const topic = "$topicClean";
+        console.log("LEGEND Task:", topic);
+      """.trimIndent()
+      com.example.files.ExportFileFormat.JSON -> """
+        {
+          "agent": "${agent.name}",
+          "title": "${spec.title}",
+          "topic": "${topicClean.replace("\"", "'")}",
+          "mode": "offline_built_in",
+          "items": [
+            { "step": 1, "label": "Overview", "detail": "${knowledgeHint.ifBlank { "Structured summary for $topicClean" }.replace("\"", "'").replace("\n", " ")}" },
+            { "step": 2, "label": "Action Plan", "detail": "Review, customize, and execute tasks locally." }
+          ]
+        }
+      """.trimIndent()
+      com.example.files.ExportFileFormat.CSV -> """
+        Section,Topic,Owner,Status
+        Overview,"$topicClean","${agent.name}",Ready
+        Summary,"${knowledgeHint.ifBlank { "Offline generated row for $topicClean" }.replace("\"", "'").replace("\n", " ")}","${agent.name}",Active
+        Action,"Follow up & review","User",Pending
+      """.trimIndent()
+      com.example.files.ExportFileFormat.HTML -> """
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1" />
+          <title>${spec.title}</title>
+          <style>
+            body { font-family: system-ui, sans-serif; background:#09090B; color:#F8FAFC; margin:24px; }
+            .box { max-width:760px; margin:auto; background:#141418; border:1px solid #EF4444; border-radius:16px; padding:24px; }
+            h1 { color:#EF4444; }
+            pre { white-space:pre-wrap; font-family:inherit; line-height:1.6; }
+          </style>
+        </head>
+        <body>
+          <div class="box">
+            <h1>$topicClean</h1>
+            <p>Generated by <strong>${agent.name}</strong> (LEGEND Built-In Engine).</p>
+            <pre>${knowledgeHint.ifBlank { "Custom HTML document created for your request: $topicClean." }}</pre>
+          </div>
+        </body>
+        </html>
+      """.trimIndent()
+      com.example.files.ExportFileFormat.PDF, com.example.files.ExportFileFormat.TEXT -> buildString {
+        appendLine("Title: $topicClean")
+        appendLine("Prepared by: ${agent.name} (LEGEND)")
+        appendLine()
+        if (knowledgeHint.isNotBlank()) {
+          appendLine("Detailed Reference:")
+          appendLine(knowledgeHint)
+          appendLine()
+        }
+        appendLine("Structured Action Notes:")
+        appendLine("1. Overview: Document compiled locally for \"$topicClean\".")
+        appendLine("2. Key Points: Define objectives, actionable priorities, and measurable milestones.")
+        appendLine("3. Execution: Ready for offline reading, sharing, and multi-step execution.")
+      }
+      com.example.files.ExportFileFormat.MARKDOWN,
+      com.example.files.ExportFileFormat.MP4,
+      com.example.files.ExportFileFormat.ZIP,
+      com.example.files.ExportFileFormat.APK -> buildString {
+        appendLine("# $topicClean")
+        appendLine("*Generated by ${agent.name} • LEGEND*")
+        appendLine()
+        if (knowledgeHint.isNotBlank()) {
+          appendLine("## Summary")
+          appendLine(knowledgeHint)
+          appendLine()
+        }
+        appendLine("## Structured Outline")
+        appendLine("- **Topic:** $topicClean")
+        appendLine("- **Status:** Saved to Files Vault & Downloads")
+      }
+    }
   }
 }

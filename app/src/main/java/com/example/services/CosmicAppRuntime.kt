@@ -61,11 +61,21 @@ object CosmicAppRuntime {
   private const val KEY_COL_TERTIARY = "rt_col_tertiary"
   private const val KEY_COL_SURFACE = "rt_col_surface"
   private const val KEY_COL_TEXT = "rt_col_text"
+  private const val KEY_FORCE_OFFLINE = "rt_force_offline"
 
   val FLOATING_APPS_PACKAGES = listOf(
     "com.lwi.android.flappsfull",
     "com.lwi.android.flapps",
   )
+
+  fun isForceOffline(context: Context): Boolean =
+    context.applicationContext.getSharedPreferences(PREFS_RUNTIME, Context.MODE_PRIVATE)
+      .getBoolean(KEY_FORCE_OFFLINE, false)
+
+  fun setForceOffline(context: Context, forceOffline: Boolean) {
+    context.applicationContext.getSharedPreferences(PREFS_RUNTIME, Context.MODE_PRIVATE)
+      .edit().putBoolean(KEY_FORCE_OFFLINE, forceOffline).apply()
+  }
 
   @Volatile
   private var sharedVoiceEngine: CosmicVoiceEngine? = null
@@ -133,9 +143,9 @@ object CosmicAppRuntime {
       text = sp.getInt(KEY_COL_TEXT, OverlayStateBridge.textColor()),
     )
     OverlayStateBridge.syncAnimation(
-      preset = AnimationPreset.safeValueOf(sp.getString(KEY_ANIM_PRESET, AnimationPreset.COSMIC.name).orEmpty()),
+      preset = AnimationPreset.safeValueOf(sp.getString(KEY_ANIM_PRESET, AnimationPreset.LEGEND.name).orEmpty()),
       speed = sp.getFloat(KEY_ANIM_SPEED, 1f),
-      intensity = sp.getFloat(KEY_ANIM_INTENSITY, 0.85f),
+      intensity = sp.getFloat(KEY_ANIM_INTENSITY, 0.95f),
       customMediaUri = sp.getString(KEY_ANIM_MEDIA, "").orEmpty(),
     )
   }
@@ -143,11 +153,11 @@ object CosmicAppRuntime {
   fun getRuntimeProvider(context: Context): ProviderConfig {
     val sp = context.applicationContext.getSharedPreferences(PREFS_RUNTIME, Context.MODE_PRIVATE)
     return ProviderConfig(
-      id = sp.getString(KEY_PROVIDER_ID, "prov_gemini_default").orEmpty(),
-      displayName = sp.getString(KEY_PROVIDER_NAME, "Gemini 2.5 Flash").orEmpty(),
-      providerType = sp.getString(KEY_PROVIDER_TYPE, ProviderType.GEMINI.name).orEmpty(),
-      baseUrl = sp.getString(KEY_PROVIDER_URL, ProviderType.GEMINI.defaultBaseUrl).orEmpty(),
-      selectedModel = sp.getString(KEY_PROVIDER_MODEL, "gemini-2.5-flash").orEmpty(),
+      id = sp.getString(KEY_PROVIDER_ID, "prov_astra_default").orEmpty(),
+      displayName = sp.getString(KEY_PROVIDER_NAME, "LEGEND").orEmpty(),
+      providerType = sp.getString(KEY_PROVIDER_TYPE, ProviderType.GPT6_ASTRA.name).orEmpty(),
+      baseUrl = sp.getString(KEY_PROVIDER_URL, ProviderType.GPT6_ASTRA.defaultBaseUrl).orEmpty(),
+      selectedModel = sp.getString(KEY_PROVIDER_MODEL, "legend-core").orEmpty(),
     )
   }
 
@@ -155,9 +165,9 @@ object CosmicAppRuntime {
     val sp = context.applicationContext.getSharedPreferences(PREFS_RUNTIME, Context.MODE_PRIVATE)
     return AgentProfile(
       id = sp.getString(KEY_AGENT_ID, "agent_cosmic_default").orEmpty(),
-      name = sp.getString(KEY_AGENT_NAME, "Cosmic").orEmpty(),
-      wakeWord = sp.getString(KEY_AGENT_WAKE, "Cosmic").orEmpty(),
-      voiceName = sp.getString(KEY_AGENT_VOICE, "en-US-Standard").orEmpty(),
+      name = sp.getString(KEY_AGENT_NAME, "Legend").orEmpty(),
+      wakeWord = sp.getString(KEY_AGENT_WAKE, "Legend").orEmpty(),
+      voiceName = sp.getString(KEY_AGENT_VOICE, "Orus (Deep Male • Natural)").orEmpty(),
     )
   }
 

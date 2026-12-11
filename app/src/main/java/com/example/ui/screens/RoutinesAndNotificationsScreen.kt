@@ -106,6 +106,9 @@ fun RoutinesWorkspaceScreen(
           }
         },
         actions = {
+          TextButton(onClick = { viewModel.navigateWorkspace(com.example.data.model.WorkspaceDrawerDest.SKILLS) }) {
+            Text("Skills")
+          }
           IconButton(onClick = { showNotifDialog = true }, modifier = Modifier.testTag("open_notif_inbox_from_routines")) {
             Icon(Icons.Default.NotificationsActive, contentDescription = "Notifications inbox", tint = tokens.tertiary)
           }
